@@ -273,7 +273,7 @@ describe("assets", { skip: skipWithoutDb }, () => {
     const thumb = await t.app.inject({ method: "GET", url: `/thumbs/${id}.webp`, headers: assetsHost() });
     assert.equal(thumb.statusCode, 200);
     assert.equal(thumb.headers["content-type"], "image/webp");
-    assert.equal(thumb.headers["cache-control"], "public, max-age=31536000, immutable");
+    assert.equal(thumb.headers["cache-control"], "public, max-age=31536000, s-maxage=60");
     assert.equal(thumb.headers["cross-origin-resource-policy"], "cross-origin");
     assert.ok(thumb.rawPayload.byteLength < png.byteLength / 4);
     assert.equal((await sharp(thumb.rawPayload).metadata()).format, "webp");
@@ -303,7 +303,7 @@ describe("assets", { skip: skipWithoutDb }, () => {
     const preview = await t.app.inject({ method: "GET", url: `/previews/${id}.webp`, headers: assetsHost() });
     assert.equal(preview.statusCode, 200);
     assert.equal(preview.headers["content-type"], "image/webp");
-    assert.equal(preview.headers["cache-control"], "public, max-age=31536000, immutable");
+    assert.equal(preview.headers["cache-control"], "public, max-age=31536000, s-maxage=60");
     assert.ok(preview.rawPayload.byteLength < png.byteLength / 4, `${preview.rawPayload.byteLength} of ${png.byteLength} bytes`);
     const meta = await sharp(preview.rawPayload).metadata();
     assert.deepEqual([meta.width, meta.height], [1600, 1200]);

@@ -8,6 +8,8 @@ export const ASSET_DOCUMENT_CSP = "default-src 'none'; img-src 'self'; style-src
 
 export const CURRENT_CACHE_CONTROL = "public, max-age=60, must-revalidate";
 export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+// Browsers keep renditions for a year; the CDN rechecks every minute so a deleted Asset's renditions stop being served.
+export const RENDITION_CACHE_CONTROL = "public, max-age=31536000, s-maxage=60";
 
 export function currentEtag(draftId: string, currentVersion: number): string {
   return `"${draftId}-${currentVersion}"`;
