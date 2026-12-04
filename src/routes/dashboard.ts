@@ -271,6 +271,17 @@ function splitFilename(filename: string): { stem: string; ext: string } {
   return { stem: filename.slice(0, dot), ext: filename.slice(dot) };
 }
 
+const PREVIEW_MAX_HEIGHT = 380;
+
+/** The image's size on the detail page, so the browser reserves its space before it loads. */
+function previewBox(width: number | null, height: number | null): { width: number; height: number } | null {
+  if (!width || !height) {
+    return null;
+  }
+  const scale = Math.min(1, PREVIEW_MAX_HEIGHT / height);
+  return { width: Math.round(width * scale), height: Math.round(height * scale) };
+}
+
 function assetExtLabel(filename: string): string {
   return splitFilename(filename).ext.slice(1).toUpperCase();
 }
@@ -686,6 +697,9 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
     const neighbors = await getAssetNeighbors(deps.db, asset);
     const pagerLink = (neighbor: (typeof neighbors)["previous"]) =>
       neighbor ? { href: `/assets/${neighbor.id}`, name: assetDisplayName(neighbor.filename) } : null;
+    const prefetch = [neighbors.previous, neighbors.next].flatMap((neighbor) =>
+      neighbor?.previewKey ? [deps.assetUrls.previewUrl(neighbor.id)] : [],
+    );
     return reply.view("assets/detail", {
       title: filename,
       active: "assets",
@@ -696,6 +710,7 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
         previous: pagerLink(neighbors.previous),
         next: pagerLink(neighbors.next),
       },
+      prefetch,
       asset: {
         id: asset.id,
         filename,
@@ -703,6 +718,11 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
         descriptionValue: description,
         altSource: references.altSource,
         previewUrl,
+        displayUrl: asset.previewKey ? deps.assetUrls.previewUrl(asset.id) : previewUrl,
+        posterUrl: asset.previewKey ? deps.assetUrls.previewUrl(asset.id) : null,
+        placeholderUrl: asset.thumbKey ? deps.assetUrls.thumbUrl(asset.id) : null,
+        thumbColor: asset.thumbColor,
+        box: previewBox(asset.width, asset.height),
         downloadUrl: downloadUrl.href,
         kind: assetKindFromContentType(asset.contentType),
         contentType: asset.contentType,

@@ -6,8 +6,8 @@ import { sha256Hex } from "../lib/hash.js";
 import { assetOrigin, localAssetUrl, publicAssetUrl } from "../lib/host.js";
 import { newId } from "../lib/ids.js";
 import { searchConditions } from "../lib/search.js";
-import { assetObjectKey, deleteObject, getBytes, putBytes, thumbObjectKey } from "../lib/s3.js";
-import { canThumbnail, makeThumbnail, THUMB_CONTENT_TYPE } from "../lib/thumbnails.js";
+import { assetObjectKey, deleteObject, getBytes, previewObjectKey, putBytes, thumbObjectKey } from "../lib/s3.js";
+import { canThumbnail, makeRenditions, THUMB_CONTENT_TYPE } from "../lib/thumbnails.js";
 import { recordOrphan } from "./orphans.js";
 import type { ServiceError } from "./types.js";
 
@@ -25,6 +25,9 @@ export type AssetRecord = {
   thumbKey: string | null;
   thumbColor: string | null;
   thumbFailedAt: Date | null;
+  previewKey: string | null;
+  width: number | null;
+  height: number | null;
   createdAt: Date;
 };
 
@@ -42,6 +45,7 @@ export type AssetResponse = {
 export type AssetUrls = {
   publicUrl: (id: string, filename?: string | null | undefined) => string;
   thumbUrl: (id: string) => string;
+  previewUrl: (id: string) => string;
 };
 
 const EXTENSION_CONTENT_TYPES: Record<string, string> = {
@@ -104,15 +108,18 @@ export function extensionOf(filename: string | null): string | undefined {
 export function assetUrls(input: { baseDomain: string; port: number; nodeEnv: string }): AssetUrls {
   const origin = assetOrigin(input);
   const thumbUrl = (id: string) => `${origin}/thumbs/${id}.webp`;
+  const previewUrl = (id: string) => `${origin}/previews/${id}.webp`;
   if (input.nodeEnv === "development" || input.baseDomain.endsWith(".localhost")) {
     return {
       publicUrl: (id, filename) => localAssetUrl(input.port, id, extensionOf(filename ?? null)),
       thumbUrl,
+      previewUrl,
     };
   }
   return {
     publicUrl: (id, filename) => publicAssetUrl(input.baseDomain, id, extensionOf(filename ?? null)),
     thumbUrl,
+    previewUrl,
   };
 }
 
@@ -173,6 +180,9 @@ function asAsset(row: typeof assets.$inferSelect): AssetRecord {
     thumbKey: row.thumbKey,
     thumbColor: row.thumbColor,
     thumbFailedAt: row.thumbFailedAt,
+    previewKey: row.previewKey,
+    width: row.width,
+    height: row.height,
     createdAt: row.createdAt,
   };
 }
@@ -257,7 +267,7 @@ export async function createAsset(input: {
     bytes: input.bytes,
     contentType: input.contentType,
   });
-  const thumb = await storeThumbnail({ ...input, id });
+  const renditions = await storeRenditions({ ...input, id });
 
   const record: AssetRecord = {
     id,
@@ -267,7 +277,7 @@ export async function createAsset(input: {
     objectKey,
     filename: input.filename,
     description: input.description ?? null,
-    ...thumb,
+    ...renditions,
     createdAt: now,
   };
 
@@ -275,8 +285,10 @@ export async function createAsset(input: {
     await input.db.insert(assets).values(record);
   } catch (error) {
     await recordOrphan(input.db, objectKey);
-    if (record.thumbKey) {
-      await recordOrphan(input.db, record.thumbKey);
+    for (const key of [record.thumbKey, record.previewKey]) {
+      if (key) {
+        await recordOrphan(input.db, key);
+      }
     }
     throw error;
   }
@@ -284,42 +296,47 @@ export async function createAsset(input: {
   return record;
 }
 
-type ThumbColumns = { thumbKey: string | null; thumbColor: string | null; thumbFailedAt: Date | null };
+type RenditionColumns = Pick<AssetRecord, "thumbKey" | "thumbColor" | "thumbFailedAt" | "previewKey" | "width" | "height">;
 
 /**
- * Best-effort thumbnail as the columns to store. A file that can't be previewed gets
- * `thumbFailedAt` so backfill won't retry it; a failed S3 write leaves all three null to retry later.
+ * Best-effort thumbnail and preview as the columns to store. A file that can't be previewed gets
+ * `thumbFailedAt` so backfill won't retry it; a failed S3 write leaves everything null to retry later.
  */
-async function storeThumbnail(input: {
+async function storeRenditions(input: {
   s3: S3Client;
   bucket: string;
   id: string;
   bytes: Buffer;
   contentType: string;
-}): Promise<ThumbColumns> {
-  const none: ThumbColumns = { thumbKey: null, thumbColor: null, thumbFailedAt: null };
+}): Promise<RenditionColumns> {
+  const none: RenditionColumns = { thumbKey: null, thumbColor: null, thumbFailedAt: null, previewKey: null, width: null, height: null };
   if (!canThumbnail(input.contentType)) {
     return none;
   }
-  const thumb = await makeThumbnail(input.bytes, input.contentType);
-  if (!thumb) {
+  const renditions = await makeRenditions(input.bytes, input.contentType);
+  if (!renditions) {
     return { ...none, thumbFailedAt: new Date() };
   }
-  const key = thumbObjectKey(input.id);
+  const thumbKey = thumbObjectKey(input.id);
+  const previewKey = renditions.preview ? previewObjectKey(input.id) : null;
   try {
-    await putBytes({ client: input.s3, bucket: input.bucket, objectKey: key, bytes: thumb.bytes, contentType: THUMB_CONTENT_TYPE });
+    await putBytes({ client: input.s3, bucket: input.bucket, objectKey: thumbKey, bytes: renditions.thumb, contentType: THUMB_CONTENT_TYPE });
+    if (previewKey && renditions.preview) {
+      await putBytes({ client: input.s3, bucket: input.bucket, objectKey: previewKey, bytes: renditions.preview, contentType: THUMB_CONTENT_TYPE });
+    }
   } catch {
     return none;
   }
-  return { thumbKey: key, thumbColor: thumb.color, thumbFailedAt: null };
+  return { thumbKey, thumbColor: renditions.color, thumbFailedAt: null, previewKey, width: renditions.width, height: renditions.height };
 }
 
-/** Generates thumbnails for Assets uploaded before thumbnails existed. Returns how many it made. */
+/** Generates thumbnails and previews for Assets uploaded before they existed. Returns how many it made. */
 export async function backfillThumbnails(input: { db: Database; s3: S3Client; bucket: string }): Promise<number> {
+  const missing = and(isNull(assets.thumbFailedAt), or(isNull(assets.thumbKey), isNull(assets.width)));
   const rows = await input.db
-    .select({ id: assets.id, objectKey: assets.objectKey, contentType: assets.contentType })
+    .select({ id: assets.id, objectKey: assets.objectKey, contentType: assets.contentType, thumbKey: assets.thumbKey })
     .from(assets)
-    .where(and(isNull(assets.thumbKey), isNull(assets.thumbFailedAt)))
+    .where(missing)
     .orderBy(desc(assets.createdAt));
   let made = 0;
   for (const row of rows) {
@@ -332,25 +349,31 @@ export async function backfillThumbnails(input: { db: Database; s3: S3Client; bu
     } catch {
       continue;
     }
-    const thumb = await storeThumbnail({ ...input, id: row.id, bytes, contentType: row.contentType });
-    if (thumb.thumbKey === null && thumb.thumbFailedAt === null) {
+    const renditions = await storeRenditions({ ...input, id: row.id, bytes, contentType: row.contentType });
+    if (renditions.thumbKey === null && renditions.thumbFailedAt === null) {
       continue;
     }
+    // A failed preview must not detach a thumbnail made before previews existed.
+    const changes = renditions.thumbFailedAt && row.thumbKey ? { thumbFailedAt: renditions.thumbFailedAt } : renditions;
     const updated = await input.db
       .update(assets)
-      .set(thumb)
-      .where(and(eq(assets.id, row.id), isNull(assets.thumbKey)))
+      .set(changes)
+      .where(and(eq(assets.id, row.id), missing))
       .returning({ id: assets.id });
     if (updated.length === 0) {
-      // Deleted mid-backfill: nothing will ever delete this thumbnail. (If the row still exists,
-      // another backfill already attached the same key, so it must stay.)
+      // Deleted mid-backfill: nothing will ever delete these renditions. (If the row still exists,
+      // another backfill already attached the same keys, so they must stay.)
       const [stillThere] = await input.db.select({ id: assets.id }).from(assets).where(eq(assets.id, row.id));
-      if (thumb.thumbKey && !stillThere) {
-        await recordOrphan(input.db, thumb.thumbKey);
+      if (!stillThere) {
+        for (const key of [renditions.thumbKey, renditions.previewKey]) {
+          if (key) {
+            await recordOrphan(input.db, key);
+          }
+        }
       }
       continue;
     }
-    if (thumb.thumbKey) {
+    if (renditions.thumbKey) {
       made++;
     }
   }
@@ -391,7 +414,7 @@ export async function listAssets(input: {
     .select()
     .from(assets)
     .where(conditions.length > 0 ? and(...conditions) : undefined)
-    .orderBy(desc(assets.createdAt))
+    .orderBy(desc(assets.createdAt), desc(assets.id))
     .limit(input.limit + 1);
 
   const page = rows.slice(0, input.limit);
@@ -402,7 +425,7 @@ export async function listAssets(input: {
   };
 }
 
-export type AssetNeighbor = { id: string; filename: string | null };
+export type AssetNeighbor = { id: string; filename: string | null; previewKey: string | null };
 
 export type AssetNeighbors = {
   /** 1-based place in the dashboard list, newest first. */
@@ -422,7 +445,7 @@ export async function getAssetNeighbors(db: Database, asset: AssetRecord): Promi
   const sameTime = eq(assets.createdAt, asset.createdAt);
   const newer = or(gt(assets.createdAt, asset.createdAt), and(sameTime, gt(assets.id, asset.id)));
   const older = or(lt(assets.createdAt, asset.createdAt), and(sameTime, lt(assets.id, asset.id)));
-  const pick = { id: assets.id, filename: assets.filename };
+  const pick = { id: assets.id, filename: assets.filename, previewKey: assets.previewKey };
 
   const [[counts], [previous], [next]] = await Promise.all([
     db
@@ -472,7 +495,7 @@ export async function deleteAsset(input: {
   if ("kind" in existing) {
     return existing;
   }
-  for (const objectKey of [existing.objectKey, existing.thumbKey]) {
+  for (const objectKey of [existing.objectKey, existing.thumbKey, existing.previewKey]) {
     if (!objectKey) {
       continue;
     }

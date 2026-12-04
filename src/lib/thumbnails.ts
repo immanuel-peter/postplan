@@ -12,35 +12,61 @@ export const THUMB_CONTENT_TYPE = "image/webp";
 const RASTER_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/tiff"]);
 const FFMPEG_TIMEOUT_MS = 30_000;
 
-export type Thumbnail = { bytes: Buffer; color: string };
+// Long edge of the image shown on the asset detail page.
+export const PREVIEW_EDGE = 1600;
+
+export type Renditions = {
+  thumb: Buffer;
+  color: string;
+  /** Null when the original is the better thing to show: an animated GIF, or an image already smaller than its preview. */
+  preview: Buffer | null;
+  width: number;
+  height: number;
+};
 
 export function canThumbnail(contentType: string): boolean {
   const base = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
   return RASTER_TYPES.has(base) || base.startsWith("video/");
 }
 
-/** A small WebP preview plus its dominant colour, or null when the file can't be previewed. */
-export async function makeThumbnail(bytes: Buffer, contentType: string): Promise<Thumbnail | null> {
+/** A small WebP thumbnail, a display-size WebP preview and the upright dimensions, or null when the file can't be previewed. */
+export async function makeRenditions(bytes: Buffer, contentType: string): Promise<Renditions | null> {
   if (!canThumbnail(contentType)) {
     return null;
   }
+  const type = contentType.toLowerCase();
   try {
-    const source = contentType.toLowerCase().startsWith("video/") ? await videoFrame(bytes) : bytes;
-    return source ? await fromImage(source) : null;
+    if (type.startsWith("video/")) {
+      const frame = await videoFrame(bytes);
+      return frame ? await fromImage(frame, true) : null;
+    }
+    const renditions = await fromImage(bytes, !type.startsWith("image/gif"));
+    if (renditions.preview && renditions.preview.byteLength >= bytes.byteLength) {
+      renditions.preview = null;
+    }
+    return renditions;
   } catch {
     return null;
   }
 }
 
-async function fromImage(bytes: Buffer): Promise<Thumbnail> {
+async function fromImage(bytes: Buffer, withPreview: boolean): Promise<Renditions> {
+  const { autoOrient } = await sharp(bytes).metadata();
   const thumb = await sharp(bytes)
-    .rotate()
+    .autoOrient()
     .resize(THUMB_WIDTH, THUMB_HEIGHT, { fit: "cover" })
     .webp({ quality: 72 })
     .toBuffer();
+  const preview = withPreview
+    ? await sharp(bytes)
+        .autoOrient()
+        .resize(PREVIEW_EDGE, PREVIEW_EDGE, { fit: "inside", withoutEnlargement: true })
+        .webp({ quality: 80 })
+        .toBuffer()
+    : null;
   const { dominant } = await sharp(thumb).stats();
   const hex = [dominant.r, dominant.g, dominant.b].map((c) => c.toString(16).padStart(2, "0")).join("");
-  return { bytes: thumb, color: `#${hex}` };
+  return { thumb, color: `#${hex}`, preview, width: autoOrient.width, height: autoOrient.height };
 }
 
 async function videoFrame(bytes: Buffer): Promise<Buffer | null> {
