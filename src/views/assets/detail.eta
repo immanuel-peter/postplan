@@ -1,4 +1,7 @@
 <% layout("../layouts/main") %>
+<% for (const href of it.prefetch) { %>
+<link rel="prefetch" href="<%= href %>" as="image" />
+<% } %>
 <div class="crumb-row<%= it.pager.total > 1 ? ' has-pager' : '' %>">
   <a class="back" href="/assets">← Assets</a>
   <% if (it.pager.total > 1) { %>
@@ -97,9 +100,11 @@
 
 <div class="preview-card">
   <% if (it.asset.kind === "image") { %>
-    <img id="asset-preview" src="<%= it.asset.previewUrl %>" alt="<%= it.asset.altSource %>" />
+    <span class="preview-frame" id="preview-frame"<% if (it.asset.placeholderUrl) { %> style="--placeholder: url('<%= it.asset.placeholderUrl %>'); --placeholder-color: <%= it.asset.thumbColor %>"<% } %>>
+      <img id="asset-preview" src="<%= it.asset.displayUrl %>" alt="<%= it.asset.altSource %>"<% if (it.asset.box) { %> width="<%= it.asset.box.width %>" height="<%= it.asset.box.height %>"<% } %> decoding="async" fetchpriority="high" />
+    </span>
   <% } else if (it.asset.kind === "video") { %>
-    <video src="<%= it.asset.previewUrl %>" controls preload="metadata"></video>
+    <video src="<%= it.asset.previewUrl %>"<% if (it.asset.posterUrl) { %> poster="<%= it.asset.posterUrl %>"<% } %> controls preload="metadata"></video>
   <% } else if (it.asset.kind === "audio") { %>
     <audio src="<%= it.asset.previewUrl %>" controls></audio>
   <% } else if (it.asset.kind === "pdf") { %>
@@ -172,6 +177,18 @@
 </dialog>
 
 <script>
+  (function () {
+    // The blurred thumbnail stays behind the image only until it has loaded, so transparent images show clean.
+    var frame = document.getElementById("preview-frame");
+    var image = document.getElementById("asset-preview");
+    if (!frame || !image) return;
+    function loaded() {
+      frame.classList.add("is-loaded");
+    }
+    if (image.complete) loaded();
+    else image.addEventListener("load", loaded);
+  })();
+
   (function () {
     // Copy buttons: copy the target's text and briefly confirm.
     var copyButtons = document.querySelectorAll("[data-copy]");

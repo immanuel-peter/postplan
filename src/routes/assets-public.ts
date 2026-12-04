@@ -139,29 +139,36 @@ export async function registerAssetPublicRoutes(app: FastifyInstance, deps: AppD
     });
   }
 
-  app.get<{ Params: { file: string } }>("/thumbs/:file", assetsOnly, async (request, reply) => {
-    const match = /^([A-Za-z0-9]+)\.webp$/.exec(request.params.file);
-    const record = match ? await getAsset(deps.db, match[1] ?? "") : null;
-    if (record === null || isServiceError(record) || record.thumbKey === null) {
-      sendError(request, reply, 404);
-      return;
-    }
-    const etag = `"thumb-${record.sha256}"`;
-    reply
-      .header("ETag", etag)
-      .header("Cache-Control", IMMUTABLE_CACHE_CONTROL)
-      .header("Cross-Origin-Resource-Policy", "cross-origin")
-      .header("X-Content-Type-Options", "nosniff");
-    if (matchesEtag(request.headers["if-none-match"], etag)) {
-      return reply.code(304).send();
-    }
-    const result = await getObjectStream({ client: deps.s3, bucket: deps.config.s3Bucket, objectKey: record.thumbKey });
-    return reply
-      .header("Content-Type", THUMB_CONTENT_TYPE)
-      .header("Content-Length", String(result.contentLength))
-      .code(200)
-      .send(result.body);
-  });
+  const renditions = [
+    ["/thumbs/:file", "thumb", (record: AssetRecord) => record.thumbKey],
+    ["/previews/:file", "preview", (record: AssetRecord) => record.previewKey],
+  ] as const;
+  for (const [path, name, keyOf] of renditions) {
+    app.get<{ Params: { file: string } }>(path, assetsOnly, async (request, reply) => {
+      const match = /^([A-Za-z0-9]+)\.webp$/.exec(request.params.file);
+      const record = match ? await getAsset(deps.db, match[1] ?? "") : null;
+      const objectKey = record === null || isServiceError(record) ? null : keyOf(record);
+      if (record === null || isServiceError(record) || objectKey === null) {
+        sendError(request, reply, 404);
+        return;
+      }
+      const etag = `"${name}-${record.sha256}"`;
+      reply
+        .header("ETag", etag)
+        .header("Cache-Control", IMMUTABLE_CACHE_CONTROL)
+        .header("Cross-Origin-Resource-Policy", "cross-origin")
+        .header("X-Content-Type-Options", "nosniff");
+      if (matchesEtag(request.headers["if-none-match"], etag)) {
+        return reply.code(304).send();
+      }
+      const result = await getObjectStream({ client: deps.s3, bucket: deps.config.s3Bucket, objectKey });
+      return reply
+        .header("Content-Type", THUMB_CONTENT_TYPE)
+        .header("Content-Length", String(result.contentLength))
+        .code(200)
+        .send(result.body);
+    });
+  }
 
   app.get<{ Params: AssetParams; Querystring: AssetQuery }>("/:id", assetsOnly, async (request, reply) => {
     if (request.hostKind.kind !== "assets") {

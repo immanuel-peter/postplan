@@ -100,6 +100,10 @@ export function thumbObjectKey(id: string): string {
   return `thumbs/${id}.webp`;
 }
 
+export function previewObjectKey(id: string): string {
+  return `previews/${id}.webp`;
+}
+
 export async function getBytes(input: {
   client: S3Client;
   bucket: string;

@@ -292,6 +292,30 @@ describe("assets", { skip: skipWithoutDb }, () => {
     assert.equal(gone.statusCode, 404);
   });
 
+  it("serves an immutable WebP preview with the original's size and removes it on delete", async () => {
+    const png = await sharp({ create: { width: 2400, height: 1800, channels: 3, background: "#000", noise: { type: "gaussian", mean: 128, sigma: 40 } } }).png().toBuffer();
+    const { id } = (await upload("wide.png", "image/png", png)).json<AssetBody>();
+    const record = await getAsset(t.db, id);
+    assert.ok(!("kind" in record));
+    assert.equal(record.previewKey, `previews/${id}.webp`);
+    assert.deepEqual([record.width, record.height], [2400, 1800]);
+
+    const preview = await t.app.inject({ method: "GET", url: `/previews/${id}.webp`, headers: assetsHost() });
+    assert.equal(preview.statusCode, 200);
+    assert.equal(preview.headers["content-type"], "image/webp");
+    assert.equal(preview.headers["cache-control"], "public, max-age=31536000, immutable");
+    assert.ok(preview.rawPayload.byteLength < png.byteLength / 4, `${preview.rawPayload.byteLength} of ${png.byteLength} bytes`);
+    const meta = await sharp(preview.rawPayload).metadata();
+    assert.deepEqual([meta.width, meta.height], [1600, 1200]);
+    assert.notEqual(preview.headers.etag, (await t.app.inject({ method: "GET", url: `/thumbs/${id}.webp`, headers: assetsHost() })).headers.etag);
+
+    const deleted = await t.app.inject({ method: "DELETE", url: `/api/v1/assets/${id}`, headers: { ...apiHost(), ...auth } });
+    assert.equal(deleted.statusCode, 204);
+    assert.equal(t.s3.has(t.config.s3Bucket, `previews/${id}.webp`), false);
+    const gone = await t.app.inject({ method: "GET", url: `/previews/${id}.webp`, headers: assetsHost() });
+    assert.equal(gone.statusCode, 404);
+  });
+
   it("has no thumbnail for files it cannot preview", async () => {
     const created = await upload("notes.txt", "text/plain", "hello");
     const { id } = created.json<AssetBody>();
@@ -315,6 +339,21 @@ describe("assets", { skip: skipWithoutDb }, () => {
     assert.ok(!("kind" in record));
     assert.equal(record.thumbKey, `thumbs/${id}.webp`);
     assert.ok(t.s3.has(t.config.s3Bucket, `thumbs/${id}.webp`));
+    assert.equal(await backfillThumbnails({ db: t.db, s3: t.s3.asClient(), bucket: t.config.s3Bucket }), 0);
+  });
+
+  it("backfills previews and sizes for assets that only have a thumbnail", async () => {
+    const png = await sharp({ create: { width: 2000, height: 1000, channels: 3, background: "#000", noise: { type: "gaussian", mean: 128, sigma: 40 } } }).png().toBuffer();
+    const { id } = (await upload("thumbed.png", "image/png", png)).json<AssetBody>();
+    await t.db.update(assets).set({ previewKey: null, width: null, height: null }).where(eq(assets.id, id));
+    t.s3.objects.delete(`${t.config.s3Bucket}/previews/${id}.webp`);
+
+    assert.equal(await backfillThumbnails({ db: t.db, s3: t.s3.asClient(), bucket: t.config.s3Bucket }), 1);
+    const record = await getAsset(t.db, id);
+    assert.ok(!("kind" in record));
+    assert.equal(record.previewKey, `previews/${id}.webp`);
+    assert.deepEqual([record.width, record.height], [2000, 1000]);
+    assert.ok(t.s3.has(t.config.s3Bucket, `previews/${id}.webp`));
     assert.equal(await backfillThumbnails({ db: t.db, s3: t.s3.asClient(), bucket: t.config.s3Bucket }), 0);
   });
 

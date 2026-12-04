@@ -171,6 +171,30 @@ describe("dashboard assets page", { skip: skipWithoutDb }, () => {
     assert.match(clip, /<span class="play-overlay" aria-hidden="true"><\/span>/);
   });
 
+  it("shows a sized preview over the blurred thumbnail and prefetches the neighbours' previews", async () => {
+    const noisy = (width: number, height: number) =>
+      sharp({ create: { width, height, channels: 3, background: "#000", noise: { type: "gaussian", mean: 128, sigma: 40 } } }).png().toBuffer();
+    const older = await apiUpload("older.png", "image/png", await noisy(800, 600));
+    const image = await apiUpload("wide.png", "image/png", await noisy(2000, 1000));
+    const newer = await apiUpload("newer.gif", "image/gif", await sharp({ create: { width: 40, height: 40, channels: 3, background: "#123456" } }).gif().toBuffer());
+    const record = await getAsset(t.db, image.id);
+    assert.ok(!("kind" in record));
+
+    const html = await page(`/assets/${image.id}`);
+    assert.ok(
+      html.includes(`<span class="preview-frame" id="preview-frame" style="--placeholder: url('https://assets.postplan.test/thumbs/${image.id}.webp'); --placeholder-color: ${record.thumbColor}">`),
+    );
+    assert.ok(
+      html.includes(`<img id="asset-preview" src="https://assets.postplan.test/previews/${image.id}.webp" alt="wide" width="760" height="380" decoding="async" fetchpriority="high" />`),
+    );
+    assert.ok(html.includes(`href="${image.url}" target="_blank"`), "Open still points at the original");
+    assert.ok(html.includes(`<link rel="prefetch" href="https://assets.postplan.test/previews/${older.id}.webp" as="image" />`));
+    assert.doesNotMatch(html, new RegExp(`rel="prefetch" href="[^"]*${newer.id}`), "a GIF has no preview to prefetch");
+
+    const gif = await page(`/assets/${newer.id}`);
+    assert.ok(gif.includes(`<img id="asset-preview" src="${newer.url}" alt="newer" width="40" height="40"`), "a GIF keeps its animation");
+  });
+
   it("draws a list icon for each kind of file", async () => {
     const icon = (row: string) => /<span class="thumb-icon">\s*<svg[^>]*>([\s\S]*?)<\/svg>/.exec(row)?.[1] ?? "";
     const pageIcon = "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z";
