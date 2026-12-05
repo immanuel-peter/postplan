@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { eq } from "drizzle-orm";
+import { drafts } from "../../src/db/schema.js";
 import { hashToken } from "../../src/lib/tokens.js";
 import { authenticateSession, createSession } from "../../src/services/admin.js";
 import { apiHost, auth, htmlDoc, multipart, skipWithoutDb, startTestApp, type TestApp } from "../helpers/app.js";
@@ -321,5 +323,106 @@ describe("dashboard drafts list", { skip: skipWithoutDb }, () => {
     const described = await save({ description: "New words" });
     assert.deepEqual(described.json(), { title: "Untitled draft", titleValue: "", description: "New words" });
     assert.equal((await apiDraft(draft.id)).description, "New words");
+  });
+});
+
+describe("dashboard drafts list past 100 drafts", { skip: skipWithoutDb }, () => {
+  let t: TestApp;
+  let cookie: string;
+  let csrf: string;
+  const ids: string[] = [];
+
+  before(async () => {
+    t = await startTestApp();
+    const { token } = await createSession({ db: t.db, pepper: t.config.tokenPepper, userAgent: "test" });
+    const record = await authenticateSession({ db: t.db, pepper: t.config.tokenPepper, token });
+    assert.ok(record);
+    cookie = `${COOKIE}=${token}`;
+    csrf = hashToken(`csrf:${record.id}`, t.config.tokenPepper);
+
+    for (let batch = 0; batch < 15; batch += 1) {
+      const created = await Promise.all(
+        Array.from({ length: 10 }, async (_, i) => {
+          const form = multipart([
+            { name: "html", filename: "page.html", contentType: "text/html", data: htmlDoc("bulk") },
+            { name: "title", value: `Bulk ${String(batch * 10 + i)}` },
+          ]);
+          const res = await t.app.inject({
+            method: "POST",
+            url: "/api/v1/drafts",
+            headers: { ...apiHost(), ...auth, ...form.headers },
+            payload: form.payload,
+          });
+          assert.equal(res.statusCode, 201, res.body);
+          return res.json<DraftBody>().id;
+        }),
+      );
+      ids.push(...created);
+    }
+
+    // ids[i] is the i-th newest; ids[90..109] share one timestamp across the old 100-row page boundary.
+    const base = Date.UTC(2026, 0, 1);
+    for (const [i, id] of ids.entries()) {
+      const offset = i >= 90 && i < 110 ? 90 : i;
+      await t.db.update(drafts).set({ updatedAt: new Date(base - offset * 1000) }).where(eq(drafts.id, id));
+    }
+  });
+  after(async () => {
+    await t?.close();
+  });
+
+  async function page(url = "/") {
+    const res = await t.app.inject({ method: "GET", url, headers: { ...apiHost(), cookie } });
+    assert.equal(res.statusCode, 200, res.body);
+    return res.body;
+  }
+
+  /** Newest first; ties on updatedAt break by id descending. */
+  function expectedOrder(subset: string[]): string[] {
+    const rank = (id: string) => {
+      const i = ids.indexOf(id);
+      return i >= 90 && i < 110 ? 90 : i;
+    };
+    return [...subset].sort((a, b) => rank(a) - rank(b) || (a < b ? 1 : a > b ? -1 : 0));
+  }
+
+  it("renders every active draft, including ties across the old page boundary", async () => {
+    const html = await page();
+    assert.match(html, /<span>All<\/span>\s*<span class="count">150<\/span>/);
+    const rows = listRows(html);
+    assert.equal(rows.length, 150);
+    assert.deepEqual(rows.map((row) => row.id), expectedOrder(ids));
+  });
+
+  it("pins favorites first, drops deleted drafts, and filters to favorites", async () => {
+    const favorites = [ids[149], ids[95], ids[105]].filter((id): id is string => id !== undefined);
+    for (const id of favorites) {
+      const res = await t.app.inject({
+        method: "POST",
+        url: `/drafts/${id}/favorite`,
+        headers: { ...apiHost(), cookie, origin: ORIGIN },
+        payload: { _csrf: csrf, favorite: "1" },
+      });
+      assert.equal(res.statusCode, 302, res.body);
+    }
+    const deleted = [ids[0], ids[100]].filter((id): id is string => id !== undefined);
+    for (const id of deleted) {
+      const res = await t.app.inject({ method: "DELETE", url: `/api/v1/drafts/${id}`, headers: { ...apiHost(), ...auth } });
+      assert.equal(res.statusCode, 204, res.body);
+    }
+
+    const html = await page();
+    assert.match(html, /<span>All<\/span>\s*<span class="count">148<\/span>/);
+    assert.match(html, /<span>Favorites<\/span>\s*<span class="count">3<\/span>/);
+    const rows = listRows(html);
+    const rest = ids.filter((id) => !favorites.includes(id) && !deleted.includes(id));
+    assert.deepEqual(rows.map((row) => row.id), [...expectedOrder(favorites), ...expectedOrder(rest)]);
+    assert.ok(rows.slice(0, 3).every((row) => row.pressed === "true" && row.classes.join(" ") === "is-favorite"));
+    assert.deepEqual(rows[3]?.classes, ["after-favorites"]);
+    assert.ok(rows.slice(4).every((row) => row.classes.length === 0));
+
+    const favoriteRows = listRows(await page("/?show=favorites"));
+    assert.deepEqual(favoriteRows.map((row) => row.id), expectedOrder(favorites));
+    assert.ok(favoriteRows.every((row) => row.classes.length === 0));
   });
 });
