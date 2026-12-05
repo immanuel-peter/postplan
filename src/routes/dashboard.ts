@@ -28,6 +28,7 @@ import {
   patchAsset,
   type AssetRecord,
 } from "../services/assets.js";
+import { purgeDraftCards } from "../services/og-cards.js";
 import { createToken, listTokens, revokeToken } from "../services/tokens.js";
 import type { DraftRecord, VersionRecord } from "../services/types.js";
 import { isServiceError } from "../services/types.js";
@@ -474,6 +475,7 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
     if (isServiceError(deleted)) {
       return sendError(request, reply, 404);
     }
+    void purgeDraftCards({ s3: deps.s3, bucket: deps.config.s3Bucket, log: request.log }, deleted.id);
     return reply.redirect("/");
   });
 

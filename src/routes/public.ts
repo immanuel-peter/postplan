@@ -14,8 +14,9 @@ import { sha256Hex } from "../lib/hash.js";
 import { assetOrigin } from "../lib/host.js";
 import { addLinkPreview, previewFingerprint, previewText } from "../lib/link-preview.js";
 import { OG_CARD_REVISION, renderOgCard } from "../lib/og-card.js";
-import { getHtml } from "../lib/s3.js";
+import { getHtml, ogCardObjectKey } from "../lib/s3.js";
 import { draftStatusBySlug, getVersionForPublic } from "../services/drafts.js";
+import { loadStoredCard, storeCard } from "../services/og-cards.js";
 import { matchesEtag, parseVersionNumber } from "../lib/request.js";
 
 const HTML_TYPE = "text/html; charset=utf-8";
@@ -164,16 +165,22 @@ async function serveCard(
 
   let png = cards.get(etag);
   if (png === undefined) {
-    const needsDocument = !draft.title?.trim() || !draft.description?.trim();
-    const html = needsDocument
-      ? (await getHtml({ client: deps.s3, bucket: deps.config.s3Bucket, objectKey: version.objectKey })).toString("utf8")
-      : null;
-    png = await renderOgCard({
-      ...previewText(draft, html),
-      slug: draft.slug,
-      domain: deps.config.baseDomain,
-      version: version.versionNumber,
-    });
+    const store = { s3: deps.s3, bucket: deps.config.s3Bucket, log: request.log };
+    const objectKey = ogCardObjectKey(draft.id, version.versionNumber, fingerprint.slice(0, 24));
+    png = await loadStoredCard(store, objectKey);
+    if (png === undefined) {
+      const needsDocument = !draft.title?.trim() || !draft.description?.trim();
+      const html = needsDocument
+        ? (await getHtml({ client: deps.s3, bucket: deps.config.s3Bucket, objectKey: version.objectKey })).toString("utf8")
+        : null;
+      png = await renderOgCard({
+        ...previewText(draft, html),
+        slug: draft.slug,
+        domain: deps.config.baseDomain,
+        version: version.versionNumber,
+      });
+      await storeCard(store, draft.id, version.versionNumber, objectKey, png);
+    }
   }
   cards.delete(etag);
   cards.set(etag, png);

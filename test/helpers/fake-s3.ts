@@ -4,6 +4,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   type S3Client,
 } from "@aws-sdk/client-s3";
@@ -19,6 +20,8 @@ export class FakeS3 {
   readonly buckets = new Set<string>();
   /** When set, every object read or write throws it: simulates Garage failing or being unreachable. */
   failWith: Error | null = null;
+  /** Every object write, as `bucket/key`, in order. */
+  readonly writes: string[] = [];
 
   constructor(bucket: string) {
     this.buckets.add(bucket);
@@ -47,6 +50,7 @@ export class FakeS3 {
       if (!Buffer.isBuffer(body)) {
         throw new Error("FakeS3 only accepts Buffer bodies");
       }
+      this.writes.push(this.key(command.input.Bucket, command.input.Key));
       this.objects.set(this.key(command.input.Bucket, command.input.Key), {
         bytes: Buffer.from(body),
         contentType: command.input.ContentType,
@@ -69,11 +73,23 @@ export class FakeS3 {
         ContentType: stored.contentType,
       };
     }
+    if (command instanceof ListObjectsV2Command) {
+      const prefix = this.key(command.input.Bucket, command.input.Prefix);
+      const bucketPrefix = this.key(command.input.Bucket, "");
+      const keys = [...this.objects.keys()].filter((key) => key.startsWith(prefix)).sort();
+      return { Contents: keys.map((key) => ({ Key: key.slice(bucketPrefix.length) })), IsTruncated: false };
+    }
     if (command instanceof DeleteObjectCommand) {
       this.objects.delete(this.key(command.input.Bucket, command.input.Key));
       return {};
     }
     throw new Error(`FakeS3 does not implement ${(command as object).constructor.name}`);
+  }
+
+  keysWithPrefix(bucket: string, prefix: string): string[] {
+    const full = this.key(bucket, prefix);
+    const bucketPrefix = this.key(bucket, "");
+    return [...this.objects.keys()].filter((key) => key.startsWith(full)).map((key) => key.slice(bucketPrefix.length)).sort();
   }
 
   has(bucket: string, key: string): boolean {

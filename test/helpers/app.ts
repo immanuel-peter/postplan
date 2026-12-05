@@ -73,25 +73,36 @@ export async function startTestApp(overrides: Partial<AppConfig> = {}) {
   const s3 = new FakeS3(config.s3Bucket);
   await seedBootstrapToken({ db, pepper: config.tokenPepper, bootstrapToken: config.bootstrapToken });
 
-  const app = await buildApp({
+  const deps = {
     config,
     db,
     s3: s3.asClient(),
     urls: draftUrls({ baseDomain: config.baseDomain, port: config.port, nodeEnv: config.nodeEnv }),
     assetUrls: assetUrls({ baseDomain: config.baseDomain, port: config.port, nodeEnv: config.nodeEnv }),
     migrationVersion: "test",
-  });
-  // Fastify's logger is on in the real app; keep test output readable.
-  app.log.level = "silent";
-  await app.ready();
+  };
+  const apps: Array<Awaited<ReturnType<typeof buildApp>>> = [];
+  async function boot() {
+    const built = await buildApp(deps);
+    // Fastify's logger is on in the real app; keep test output readable.
+    built.log.level = "silent";
+    await built.ready();
+    apps.push(built);
+    return built;
+  }
+  const app = await boot();
 
   return {
     app,
     db,
     s3,
     config,
+    /** A second app instance over the same database and S3, as after a deploy: no in-memory state carries over. */
+    redeploy: boot,
     async close() {
-      await app.close();
+      for (const built of apps) {
+        await built.close();
+      }
       await sql.end({ timeout: 5 });
       await admin.unsafe(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
       await admin.end({ timeout: 5 });
