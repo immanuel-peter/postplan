@@ -374,6 +374,29 @@ export async function listDrafts(input: {
   };
 }
 
+export type DraftListItem = Pick<
+  DraftRecord,
+  "id" | "slug" | "title" | "description" | "favorite" | "currentVersion" | "repositoryUrl" | "repositoryName" | "updatedAt"
+>;
+
+export async function listActiveDraftsForDashboard(db: Database): Promise<DraftListItem[]> {
+  return db
+    .select({
+      id: drafts.id,
+      slug: drafts.slug,
+      title: drafts.title,
+      description: drafts.description,
+      favorite: drafts.favorite,
+      currentVersion: drafts.currentVersion,
+      repositoryUrl: drafts.repositoryUrl,
+      repositoryName: drafts.repositoryName,
+      updatedAt: drafts.updatedAt,
+    })
+    .from(drafts)
+    .where(and(eq(drafts.status, "active"), isNull(drafts.deletedAt)))
+    .orderBy(desc(drafts.favorite), desc(drafts.updatedAt), desc(drafts.id));
+}
+
 export async function getDraft(db: Database, id: string): Promise<DraftRecord | ServiceError> {
   const [row] = await db.select().from(drafts).where(eq(drafts.id, id)).limit(1);
   if (!row || row.status === "deleted") {

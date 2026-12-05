@@ -9,10 +9,11 @@ import { hashesEqual } from "../lib/tokens.js";
 import {
   deleteDraft,
   getDraft,
-  listDrafts,
+  listActiveDraftsForDashboard,
   listVersions,
   patchDraft,
   setDraftFavorite,
+  type DraftListItem,
   type DraftUrls,
 } from "../services/drafts.js";
 import {
@@ -108,7 +109,6 @@ type AssetItemRow = {
   uploadedIso: string;
 };
 
-const LIST_PAGE = 100;
 const DASH_ASSET_PAGE = 100;
 const DASH_ASSET_CAP = 2000;
 
@@ -164,7 +164,7 @@ type RepoFields = Pick<DraftListRow, "repositoryUrl" | "repoOwner" | "repoName" 
  * URL path stands in (`https://github.com/owner/name.git` → `owner` / `name`). Anything up to the
  * last "/" is the owner, so a nested GitLab path keeps its groups in the owner part.
  */
-function repoFields(draft: DraftRecord): RepoFields {
+function repoFields(draft: Pick<DraftRecord, "repositoryUrl" | "repositoryName">): RepoFields {
   const url = httpUrl(draft.repositoryUrl);
   const fromName = draft.repositoryName?.trim() ?? "";
   const source = fromName !== "" ? fromName : (url?.pathname.replace(/\.git$/, "") ?? "");
@@ -182,7 +182,7 @@ function repoFields(draft: DraftRecord): RepoFields {
 }
 
 function toListRow(
-  draft: DraftRecord,
+  draft: DraftListItem,
   urls: DraftUrls,
   flags: Pick<DraftListRow, "isFavorite" | "afterFavorites">,
 ): DraftListRow {
@@ -201,13 +201,10 @@ function toListRow(
   };
 }
 
-/** One flat list: favorites pinned on top, then everything else, each newest-updated first. */
-function buildDraftList(drafts: DraftRecord[], urls: DraftUrls, show: DraftListShow): DraftList {
-  const ordered = [...drafts].sort(
-    (a, b) => Number(b.favorite) - Number(a.favorite) || b.updatedAt.getTime() - a.updatedAt.getTime(),
-  );
-  const favoriteCount = ordered.filter((draft) => draft.favorite).length;
-  const visible = show === "favorites" ? ordered.filter((draft) => draft.favorite) : ordered;
+/** One flat list: favorites pinned on top, then everything else, each newest-updated first. `drafts` arrives in that order. */
+function buildDraftList(drafts: DraftListItem[], urls: DraftUrls, show: DraftListShow): DraftList {
+  const favoriteCount = drafts.filter((draft) => draft.favorite).length;
+  const visible = show === "favorites" ? drafts.filter((draft) => draft.favorite) : drafts;
   return {
     rows: visible.map((draft, index) =>
       toListRow(draft, urls, {
@@ -323,25 +320,6 @@ function assetReferenceData(asset: AssetRecord, url: string) {
   };
 }
 
-async function loadActiveDrafts(db: AppDeps["db"]): Promise<DraftRecord[]> {
-  const items: DraftRecord[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const page = await listDrafts({
-      db,
-      status: "active",
-      limit: LIST_PAGE,
-      ...(cursor === undefined ? {} : { cursor }),
-    });
-    items.push(...page.items);
-    if (page.nextCursor === null) {
-      break;
-    }
-    cursor = page.nextCursor;
-  }
-  return items;
-}
-
 const THEME_LABELS: Record<Theme, { label: string; hint: string }> = {
   light: { label: "Light", hint: "Warm off-white" },
   dark: { label: "Dark", hint: "Warm charcoal" },
@@ -382,7 +360,7 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
       return;
     }
     const show = parseShow(request.query.show);
-    const drafts = await loadActiveDrafts(deps.db);
+    const drafts = await listActiveDraftsForDashboard(deps.db);
     const list = buildDraftList(drafts, deps.urls, show);
     return reply.view("drafts/list", {
       title: "Drafts",
