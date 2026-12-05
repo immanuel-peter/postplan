@@ -29,6 +29,13 @@ function withoutPreview(body: string): string {
   return body.replace(/\n(?:<meta (?:property="og:[a-z:_]+"|name="twitter:card") content="[^"]*">\n)+/, "");
 }
 
+async function eventually(check: () => boolean, message: string): Promise<void> {
+  for (let i = 0; i < 50 && !check(); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.ok(check(), message);
+}
+
 function metaContent(body: string, key: string): string[] {
   const attribute = key.startsWith("twitter:") ? "name" : "property";
   return [...body.matchAll(new RegExp(`<meta ${attribute}="${key}" content="([^"]*)">`, "g"))].map((m) => m[1] ?? "");
@@ -603,5 +610,70 @@ describe("draft lifecycle", { skip: skipWithoutDb }, () => {
     assert.equal(deleted.statusCode, 204);
     const gone = await t.app.inject({ method: "GET", url: "/og.png", headers: draftHost(draft.slug) });
     assert.equal(gone.statusCode, 410);
+  });
+
+  it("stores each card in S3 once and serves it from there after a redeploy", async () => {
+    const draft = (await createDraft(htmlDoc("stored"), { title: "Stored card", description: "kept across deploys" })).json<DraftBody>();
+    const bucket = t.config.s3Bucket;
+    const prefix = `og/${draft.id}/`;
+    const cardKeys = () => t.s3.keysWithPrefix(bucket, prefix);
+
+    const first = await t.app.inject({ method: "GET", url: "/og.png", headers: draftHost(draft.slug) });
+    assert.equal(first.statusCode, 200);
+    const etag = String(first.headers.etag);
+    const key = `og/${draft.id}/v1/${etag.slice(4, 28)}.png`;
+    assert.deepEqual(cardKeys(), [key]);
+    assert.deepEqual(t.s3.objects.get(`${bucket}/${key}`)?.bytes, first.rawPayload);
+
+    const writesBefore = t.s3.writes.length;
+    const redeployed = await t.redeploy();
+    const fromStorage = await redeployed.inject({ method: "GET", url: "/og.png", headers: draftHost(draft.slug) });
+    assert.equal(fromStorage.statusCode, 200);
+    assert.equal(fromStorage.headers.etag, etag);
+    assert.deepEqual(fromStorage.rawPayload, first.rawPayload);
+    assert.equal(t.s3.writes.length, writesBefore, "a stored card is not rendered and written again");
+
+    const revalidated = await redeployed.inject({
+      method: "GET",
+      url: "/og.png",
+      headers: { ...draftHost(draft.slug), "if-none-match": etag },
+    });
+    assert.equal(revalidated.statusCode, 304);
+    assert.equal(revalidated.rawPayload.byteLength, 0);
+
+    const patched = await t.app.inject({
+      method: "PATCH",
+      url: `/api/v1/drafts/${draft.id}`,
+      headers: { ...apiHost(), ...auth },
+      payload: { title: "Renamed card" },
+    });
+    assert.equal(patched.statusCode, 200, patched.body);
+    const renamed = await t.app.inject({ method: "GET", url: "/og.png", headers: draftHost(draft.slug) });
+    const renamedKey = `og/${draft.id}/v1/${String(renamed.headers.etag).slice(4, 28)}.png`;
+    assert.notEqual(renamedKey, key);
+    await eventually(() => cardKeys().length === 1, "the replaced card is removed");
+    assert.deepEqual(cardKeys(), [renamedKey]);
+
+    const pinned = await t.app.inject({ method: "GET", url: "/v/1/og.png", headers: draftHost(draft.slug) });
+    assert.equal(pinned.statusCode, 200);
+    assert.deepEqual(cardKeys(), [renamedKey], "the pinned card of the latest Version is the same object");
+
+    const deleted = await t.app.inject({ method: "DELETE", url: `/api/v1/drafts/${draft.id}`, headers: { ...apiHost(), ...auth } });
+    assert.equal(deleted.statusCode, 204);
+    await eventually(() => cardKeys().length === 0, "deleting the Draft removes its cards");
+  });
+
+  it("still serves a card when S3 cannot be read or written", async () => {
+    const draft = (await createDraft(htmlDoc("flaky"), { title: "Flaky storage", description: "S3 is down" })).json<DraftBody>();
+    t.s3.failWith = Object.assign(new Error("connect ECONNREFUSED"), { name: "Error" });
+    try {
+      const card = await t.app.inject({ method: "GET", url: "/og.png", headers: draftHost(draft.slug) });
+      assert.equal(card.statusCode, 200);
+      assert.equal(card.headers["content-type"], "image/png");
+      assert.equal((await sharp(card.rawPayload).metadata()).width, 1200);
+    } finally {
+      t.s3.failWith = null;
+    }
+    assert.deepEqual(t.s3.keysWithPrefix(t.config.s3Bucket, `og/${draft.id}/`), []);
   });
 });

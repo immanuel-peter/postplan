@@ -4,6 +4,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -75,6 +76,32 @@ export async function deleteObject(input: {
   );
 }
 
+export async function listObjectKeys(input: {
+  client: S3Client;
+  bucket: string;
+  prefix: string;
+}): Promise<string[]> {
+  const keys: string[] = [];
+  let token: string | undefined;
+  do {
+    const page = await input.client.send(
+      new ListObjectsV2Command({ Bucket: input.bucket, Prefix: input.prefix, ContinuationToken: token }),
+    );
+    for (const item of page.Contents ?? []) {
+      if (item.Key) {
+        keys.push(item.Key);
+      }
+    }
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
+  return keys;
+}
+
+export function isMissingObject(error: unknown): boolean {
+  const e = error as { name?: unknown; $metadata?: { httpStatusCode?: unknown } } | null;
+  return e?.name === "NoSuchKey" || e?.name === "NotFound" || e?.$metadata?.httpStatusCode === 404;
+}
+
 export function versionObjectKey(draftId: string, version: number): string {
   return `drafts/${draftId}/versions/${version}.html`;
 }
@@ -94,6 +121,18 @@ export function assetObjectKey(id: string, filename: string | null): string {
     name = name.slice(0, 180);
   }
   return `assets/${id}/${name}`;
+}
+
+export function ogCardDraftPrefix(draftId: string): string {
+  return `og/${draftId}/`;
+}
+
+export function ogCardVersionPrefix(draftId: string, version: number): string {
+  return `${ogCardDraftPrefix(draftId)}v${version}/`;
+}
+
+export function ogCardObjectKey(draftId: string, version: number, fingerprint: string): string {
+  return `${ogCardVersionPrefix(draftId, version)}${fingerprint}.png`;
 }
 
 export function thumbObjectKey(id: string): string {

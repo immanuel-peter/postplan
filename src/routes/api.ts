@@ -33,6 +33,7 @@ import {
   storeIdempotentResult,
   toDraftResponse,
 } from "../services/drafts.js";
+import { purgeDraftCards } from "../services/og-cards.js";
 import { createToken, listTokens, revokeToken } from "../services/tokens.js";
 import type { DraftResponse, DraftStatus, ServiceError, TokenRecord, VersionRecord } from "../services/types.js";
 import { isServiceError } from "../services/types.js";
@@ -681,6 +682,7 @@ export async function registerApiRoutes(app: FastifyInstance, deps: AppDeps): Pr
         if (isServiceError(deleted)) {
           return sendServiceError(reply, deleted);
         }
+        void purgeDraftCards({ s3: deps.s3, bucket: deps.config.s3Bucket, log: request.log }, deleted.id);
         return reply.code(204).send();
       },
     );
