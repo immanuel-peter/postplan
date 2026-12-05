@@ -57,6 +57,10 @@ describe("draft lifecycle", { skip: skipWithoutDb }, () => {
     });
   }
 
+  function gets(): number {
+    return t.s3.getCount;
+  }
+
   async function addVersion(id: string, html: string, headers: Record<string, string>) {
     const form = multipart([{ name: "html", filename: "page.html", contentType: "text/html", data: html }]);
     return t.app.inject({
@@ -165,6 +169,70 @@ describe("draft lifecycle", { skip: skipWithoutDb }, () => {
       headers: { ...draftHost(draft.slug), "if-none-match": String(pinned.headers.etag) },
     });
     assert.equal(again.statusCode, 304);
+  });
+
+  it("renders a Draft once per ETag and serves later views from memory", async () => {
+    const draft = (await createDraft(htmlDoc("<h1>render once</h1>"), { title: "Cached", description: "First" })).json<DraftBody>();
+    const getsBefore = gets();
+    const first = await t.app.inject({ method: "GET", url: "/", headers: draftHost(draft.slug) });
+    const second = await t.app.inject({ method: "GET", url: "/", headers: draftHost(draft.slug) });
+    assert.equal(first.statusCode, 200);
+    assert.equal(second.statusCode, 200);
+    assert.equal(gets() - getsBefore, 1, "the second view does not read S3");
+    assert.ok(first.rawPayload.equals(second.rawPayload));
+    for (const header of ["etag", "content-type", "cache-control", "content-security-policy", "vary", "x-frame-options", "cross-origin-opener-policy"]) {
+      assert.equal(second.headers[header], first.headers[header], header);
+    }
+
+    assert.equal((await addVersion(draft.id, htmlDoc("<h1>render twice</h1>"), { "if-match": '"1"' })).statusCode, 201);
+    const published = await t.app.inject({ method: "GET", url: "/", headers: draftHost(draft.slug) });
+    assert.notEqual(published.headers.etag, first.headers.etag);
+    assert.match(published.body, /render twice/, "a new Version is served on the very next request");
+
+    const patched = await t.app.inject({
+      method: "PATCH",
+      url: `/api/v1/drafts/${draft.id}`,
+      headers: { ...apiHost(), ...auth },
+      payload: { title: "Retitled", description: "Second" },
+    });
+    assert.equal(patched.statusCode, 200, patched.body);
+    const retitled = await t.app.inject({ method: "GET", url: "/", headers: draftHost(draft.slug) });
+    assert.notEqual(retitled.headers.etag, published.headers.etag);
+    assert.deepEqual(metaContent(retitled.body, "og:title"), ["Retitled"]);
+    assert.deepEqual(metaContent(retitled.body, "og:description"), ["Second"]);
+
+    const pinned = await t.app.inject({ method: "GET", url: "/v/1", headers: draftHost(draft.slug) });
+    assert.match(pinned.body, /render once/);
+    assert.deepEqual(metaContent(pinned.body, "og:title"), ["Retitled"]);
+
+    const deleted = await t.app.inject({ method: "DELETE", url: `/api/v1/drafts/${draft.id}`, headers: { ...apiHost(), ...auth } });
+    assert.ok(deleted.statusCode < 300, deleted.body);
+    for (const url of ["/", "/v/1"]) {
+      const gone = await t.app.inject({ method: "GET", url, headers: draftHost(draft.slug) });
+      assert.equal(gone.statusCode, 410, `${url} answers 410 after it was cached`);
+    }
+  });
+
+  it("serves identical HTML on two Drafts with their own link-preview URLs", async () => {
+    const html = htmlDoc("<h1>twin</h1>");
+    const a = (await createDraft(html)).json<DraftBody>();
+    const b = (await createDraft(html)).json<DraftBody>();
+    const pageA = await t.app.inject({ method: "GET", url: "/v/1", headers: draftHost(a.slug) });
+    const pageB = await t.app.inject({ method: "GET", url: "/v/1", headers: draftHost(b.slug) });
+    assert.deepEqual(metaContent(pageA.body, "og:url"), [`https://${a.slug}.postplan.test/v/1`]);
+    assert.deepEqual(metaContent(pageB.body, "og:url"), [`https://${b.slug}.postplan.test/v/1`]);
+  });
+
+  it("reads S3 for every download instead of the rendered cache", async () => {
+    const html = htmlDoc("<h1>raw</h1>");
+    const draft = (await createDraft(html)).json<DraftBody>();
+    await t.app.inject({ method: "GET", url: "/", headers: draftHost(draft.slug) });
+    const getsBefore = gets();
+    for (let i = 0; i < 2; i++) {
+      const raw = await t.app.inject({ method: "GET", url: "/?download=1", headers: draftHost(draft.slug) });
+      assert.equal(raw.body, html, "downloads carry no injected tags");
+    }
+    assert.equal(gets() - getsBefore, 2);
   });
 
   it("enforces optimistic concurrency on new versions", async () => {

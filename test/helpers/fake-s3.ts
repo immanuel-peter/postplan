@@ -19,6 +19,7 @@ export class FakeS3 {
   readonly buckets = new Set<string>();
   /** When set, every object read or write throws it: simulates Garage failing or being unreachable. */
   failWith: Error | null = null;
+  getCount = 0;
 
   constructor(bucket: string) {
     this.buckets.add(bucket);
@@ -54,6 +55,7 @@ export class FakeS3 {
       return {};
     }
     if (command instanceof GetObjectCommand) {
+      this.getCount++;
       const stored = this.objects.get(this.key(command.input.Bucket, command.input.Key));
       if (!stored) {
         throw Object.assign(new Error("NoSuchKey"), { name: "NoSuchKey" });
