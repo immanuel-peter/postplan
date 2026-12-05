@@ -11,6 +11,7 @@ import {
 } from "../lib/csp.js";
 import { sendError } from "../lib/errors.js";
 import { sha256Hex } from "../lib/hash.js";
+import { ByteLru } from "../lib/byte-lru.js";
 import { assetOrigin } from "../lib/host.js";
 import { addLinkPreview, previewFingerprint, previewText } from "../lib/link-preview.js";
 import { OG_CARD_REVISION, renderOgCard } from "../lib/og-card.js";
@@ -21,6 +22,7 @@ import { matchesEtag, parseVersionNumber } from "../lib/request.js";
 
 const HTML_TYPE = "text/html; charset=utf-8";
 const CARD_CACHE_SIZE = 64;
+const RENDERED_CACHE_BYTES = 128 * 1024 * 1024;
 
 type VersionParams = {
   n: string;
@@ -84,13 +86,11 @@ async function servePublicHtml(
   reply: FastifyReply,
   deps: AppDeps,
   slug: string,
+  rendered: ByteLru,
   versionNumber: number | undefined,
   contentSecurityPolicy: string,
 ): Promise<void> {
-  const found =
-    versionNumber === undefined
-      ? await getVersionForPublic(deps.db, slug)
-      : await getVersionForPublic(deps.db, slug, versionNumber);
+  const found = await getVersionForPublic(deps.db, slug, versionNumber);
   if (found === null) {
     await sendMissing(request, reply, deps, slug);
     return;
@@ -115,6 +115,14 @@ async function servePublicHtml(
     return;
   }
 
+  const pageUrl = deps.urls.publicUrl(slug, versionNumber);
+  const cacheKey = `${etag} ${pageUrl}`;
+  const cached = download ? undefined : rendered.get(cacheKey);
+  if (cached !== undefined) {
+    reply.code(200).type(HTML_TYPE).send(cached);
+    return;
+  }
+
   const bytes = await getHtml({
     client: deps.s3,
     bucket: deps.config.s3Bucket,
@@ -124,13 +132,16 @@ async function servePublicHtml(
     reply.code(200).type(HTML_TYPE).send(bytes);
     return;
   }
-  const pageUrl = deps.urls.publicUrl(slug, versionNumber);
-  const html = addLinkPreview(bytes.toString("utf8"), {
-    title: found.draft.title,
-    description: found.draft.description,
-    pageUrl,
-    imageUrl: new URL(versionNumber === undefined ? "/og.png" : `/v/${versionNumber}/og.png`, pageUrl).href,
-  });
+  const html = Buffer.from(
+    addLinkPreview(bytes.toString("utf8"), {
+      title: found.draft.title,
+      description: found.draft.description,
+      pageUrl,
+      imageUrl: new URL(versionNumber === undefined ? "/og.png" : `/v/${versionNumber}/og.png`, pageUrl).href,
+    }),
+    "utf8",
+  );
+  rendered.set(cacheKey, html);
   reply.code(200).type(HTML_TYPE).send(html);
 }
 
@@ -229,6 +240,7 @@ export async function registerPublicRoutes(app: FastifyInstance, deps: AppDeps):
   });
 
   const cards = new Map<string, Buffer>();
+  const rendered = new ByteLru(RENDERED_CACHE_BYTES);
 
   app.get("/og.png", draftOnly, async (request, reply) => {
     const slug = draftSlug(request.hostKind);
@@ -256,7 +268,7 @@ export async function registerPublicRoutes(app: FastifyInstance, deps: AppDeps):
     if (slug === null) {
       return;
     }
-    await servePublicHtml(request, reply, deps, slug, undefined, contentSecurityPolicy);
+    await servePublicHtml(request, reply, deps, slug, rendered, undefined, contentSecurityPolicy);
   });
 
   app.get<{ Params: VersionParams }>("/v/:n", draftOnly, async (request, reply) => {
@@ -269,7 +281,7 @@ export async function registerPublicRoutes(app: FastifyInstance, deps: AppDeps):
       sendNotFound(request, reply);
       return;
     }
-    await servePublicHtml(request, reply, deps, slug, versionNumber, contentSecurityPolicy);
+    await servePublicHtml(request, reply, deps, slug, rendered, versionNumber, contentSecurityPolicy);
   });
 
   app.all("/*", draftOnly, async (request, reply) => {
