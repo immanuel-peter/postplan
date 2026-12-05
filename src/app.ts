@@ -16,6 +16,7 @@ import { registerAdminGuard } from "./lib/admin-guard.js";
 import { registerErrorHandlers } from "./lib/errors.js";
 import { sha256Hex } from "./lib/hash.js";
 import { classifyHost, dashboardHostConstraint } from "./lib/host.js";
+import { CURRENT_CACHE_CONTROL, IMMUTABLE_CACHE_CONTROL } from "./lib/csp.js";
 import { MAX_HTML_BYTES } from "./lib/html.js";
 import { readTheme, themeCookieName } from "./lib/theme.js";
 import { registerApiRoutes } from "./routes/api.js";
@@ -52,6 +53,22 @@ declare module "fastify" {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+type StaticFile = { body: Buffer; type: string; version: string };
+
+const STATIC_TYPES: Array<[string, string]> = [
+  ["app.css", "text/css; charset=utf-8"],
+  ["webauthn.js", "text/javascript; charset=utf-8"],
+  ["localtime.js", "text/javascript; charset=utf-8"],
+  ["table-search.js", "text/javascript; charset=utf-8"],
+  ["favicon.svg", "image/svg+xml"],
+  ["favicon.ico", "image/x-icon"],
+  ["apple-touch-icon.png", "image/png"],
+  ["icon-192.png", "image/png"],
+  ["icon-512.png", "image/png"],
+  ["icon-maskable-512.png", "image/png"],
+  ["offline.html", "text/html; charset=utf-8"],
+];
 
 export async function buildApp(deps: AppDeps) {
   const app = Fastify({
@@ -99,8 +116,21 @@ export async function buildApp(deps: AppDeps) {
     throwFileSizeLimit: true,
   });
 
-  const css = readFileSync(join(here, "public", "app.css"), "utf8");
-  const cssVersion = sha256Hex(Buffer.from(css, "utf8")).slice(0, 12);
+  const staticFiles = new Map<string, StaticFile>();
+  for (const [name, type] of STATIC_TYPES) {
+    const body = readFileSync(join(here, "public", name));
+    staticFiles.set(name, { body, type, version: sha256Hex(body).slice(0, 12) });
+  }
+  function staticFile(name: string): StaticFile {
+    const file = staticFiles.get(name);
+    if (!file) {
+      throw new Error(`unknown static file ${name}`);
+    }
+    return file;
+  }
+  function staticUrl(name: string): string {
+    return `/static/${name}?v=${staticFile(name).version}`;
+  }
   const viewsDir = join(here, "views");
   const eta = new Eta({ views: viewsDir, cache: deps.config.nodeEnv === "production" });
   function renderEta(filename: string, data: Record<string, unknown>): string {
@@ -132,7 +162,7 @@ export async function buildApp(deps: AppDeps) {
     root: viewsDir,
     viewExt: "eta",
     propertyName: "view",
-    defaultContext: { cssVersion },
+    defaultContext: { staticUrl },
   });
 
   registerErrorHandlers(app);
@@ -167,62 +197,26 @@ export async function buildApp(deps: AppDeps) {
     return reply.type("application/json").send(app.swagger());
   });
 
-  app.get("/static/app.css", async (_request, reply) => {
-    return reply.type("text/css; charset=utf-8").send(css);
-  });
-
-  const webauthnJs = readFileSync(join(here, "public", "webauthn.js"), "utf8");
-  app.get("/static/webauthn.js", async (_request, reply) => {
-    return reply.type("text/javascript; charset=utf-8").send(webauthnJs);
-  });
-
-  const localtimeJs = readFileSync(join(here, "public", "localtime.js"), "utf8");
-  app.get("/static/localtime.js", async (_request, reply) => {
-    return reply.type("text/javascript; charset=utf-8").send(localtimeJs);
-  });
-
-  const tableSearchJs = readFileSync(join(here, "public", "table-search.js"), "utf8");
-  app.get("/static/table-search.js", async (_request, reply) => {
-    return reply.type("text/javascript; charset=utf-8").send(tableSearchJs);
-  });
-
-  const faviconSvg = readFileSync(join(here, "public", "favicon.svg"));
-  const faviconIco = readFileSync(join(here, "public", "favicon.ico"));
-  const touchIcon = readFileSync(join(here, "public", "apple-touch-icon.png"));
-  app.get("/static/favicon.svg", async (_request, reply) => {
-    return reply.type("image/svg+xml").send(faviconSvg);
-  });
-  app.get("/static/favicon.ico", async (_request, reply) => {
-    return reply.type("image/x-icon").send(faviconIco);
-  });
-  app.get("/static/apple-touch-icon.png", async (_request, reply) => {
-    return reply.type("image/png").send(touchIcon);
-  });
-  app.get("/favicon.ico", async (_request, reply) => {
-    return reply.type("image/x-icon").send(faviconIco);
-  });
-
-  const pngs = ["icon-192.png", "icon-512.png", "icon-maskable-512.png"];
-  for (const name of pngs) {
-    const png = readFileSync(join(here, "public", name));
-    app.get(`/static/${name}`, async (_request, reply) => {
-      return reply.type("image/png").send(png);
+  for (const [name, file] of staticFiles) {
+    app.get(`/static/${name}`, async (request, reply) => {
+      const { v } = request.query as { v?: string };
+      return reply
+        .type(file.type)
+        .header("Cache-Control", v === file.version ? IMMUTABLE_CACHE_CONTROL : CURRENT_CACHE_CONTROL)
+        .send(file.body);
     });
   }
-
-  const offlineHtml = readFileSync(join(here, "public", "offline.html"), "utf8");
-  app.get("/static/offline.html", async (_request, reply) => {
-    return reply.type("text/html; charset=utf-8").send(offlineHtml);
+  app.get("/favicon.ico", async (_request, reply) => {
+    return reply.type("image/x-icon").header("Cache-Control", CURRENT_CACHE_CONTROL).send(staticFile("favicon.ico").body);
   });
 
   const dashboardOnly = { constraints: { host: dashboardHostConstraint(deps.config.baseDomain) } };
-  const manifest = readFileSync(join(here, "public", "manifest.webmanifest"), "utf8");
+  const manifest = readFileSync(join(here, "public", "manifest.webmanifest"), "utf8").replace(/"\/static\/([^"]+)"/g, (_match, name: string) => `"${staticUrl(name)}"`);
   app.get("/manifest.webmanifest", dashboardOnly, async (_request, reply) => {
-    return reply.type("application/manifest+json; charset=utf-8").send(manifest);
+    return reply.type("application/manifest+json; charset=utf-8").header("Cache-Control", CURRENT_CACHE_CONTROL).send(manifest);
   });
 
-  const offlineVersion = sha256Hex(Buffer.from(offlineHtml, "utf8")).slice(0, 12);
-  const serviceWorker = readFileSync(join(here, "public", "sw.js"), "utf8").replace("__OFFLINE_VERSION__", offlineVersion);
+  const serviceWorker = readFileSync(join(here, "public", "sw.js"), "utf8").replace("__OFFLINE_VERSION__", staticFile("offline.html").version);
   app.get("/sw.js", dashboardOnly, async (_request, reply) => {
     return reply.type("text/javascript; charset=utf-8").header("Cache-Control", "no-cache").send(serviceWorker);
   });

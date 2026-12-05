@@ -102,4 +102,4 @@
     </tbody>
   </table>
 </div>
-<script src="/static/table-search.js" defer></script>
+<script src="<%= it.staticUrl("table-search.js") %>" defer></script>

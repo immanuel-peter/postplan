@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { AppDeps } from "../app.js";
-import { ASSET_DOCUMENT_CSP, CURRENT_CACHE_CONTROL, IMMUTABLE_CACHE_CONTROL, RENDITION_CACHE_CONTROL } from "../lib/csp.js";
+import { ASSET_DOCUMENT_CSP, IMMUTABLE_CACHE_CONTROL, RENDITION_CACHE_CONTROL } from "../lib/csp.js";
 import { sendError } from "../lib/errors.js";
 import { getObjectStream } from "../lib/s3.js";
 import type { AssetRecord } from "../services/assets.js";
@@ -113,7 +113,7 @@ function applyAssetHeaders(
     .header("Content-Type", record.contentType)
     .header("Content-Length", String(contentLength))
     .header("Content-Disposition", contentDisposition(record.filename, disposition))
-    .header("Cache-Control", CURRENT_CACHE_CONTROL)
+    .header("Cache-Control", RENDITION_CACHE_CONTROL)
     .header("ETag", etag)
     .header("Accept-Ranges", "bytes")
     .header("Access-Control-Allow-Origin", "*")
@@ -189,7 +189,7 @@ export async function registerAssetPublicRoutes(app: FastifyInstance, deps: AppD
     const disposition: Disposition = request.query.download === "1" ? "attachment" : "inline";
     const etag = `"${record.sha256}"`;
     if (matchesEtag(request.headers["if-none-match"], etag)) {
-      reply.header("ETag", etag).header("Cache-Control", CURRENT_CACHE_CONTROL).code(304).send();
+      reply.header("ETag", etag).header("Cache-Control", RENDITION_CACHE_CONTROL).code(304).send();
       return;
     }
 

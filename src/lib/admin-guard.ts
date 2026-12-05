@@ -63,17 +63,16 @@ export function registerAdminGuard(app: FastifyInstance, deps: AppDeps): void {
       return;
     }
     const path = request.url.split("?")[0] ?? "";
-    if (path.startsWith("/api/v1")) {
+    if (path.startsWith("/api/v1") || path.startsWith("/static/")) {
       return;
     }
 
     // WebAuthn is pinned to the configured origin, so `localhost` and `127.0.0.1` can never complete
     // a ceremony: the RP ID is not a suffix of those hosts. Send browsers to the canonical origin
-    // instead of letting them dead-end. Health and static paths still answer on any alias.
+    // instead of letting them dead-end. Health paths still answer on any alias.
     if (
       request.hostKind.kind === "local" &&
       isRead(request.method) &&
-      !path.startsWith("/static/") &&
       path !== "/healthz" &&
       path !== "/readyz"
     ) {

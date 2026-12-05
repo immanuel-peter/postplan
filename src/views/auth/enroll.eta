@@ -20,7 +20,7 @@
   <span id="enroll-label">Create passkey</span>
 </button>
 <script id="pk-options" type="application/json"><%~ it.options %></script>
-<script src="/static/webauthn.js"></script>
+<script src="<%= it.staticUrl("webauthn.js") %>"></script>
 <script>
   (function () {
     var button = document.getElementById("enroll");

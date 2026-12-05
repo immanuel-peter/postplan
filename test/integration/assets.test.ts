@@ -126,6 +126,7 @@ describe("assets", { skip: skipWithoutDb }, () => {
     assert.equal(served.headers["x-content-type-options"], "nosniff");
     assert.equal(served.headers.etag, `"${asset.sha256}"`);
     assert.equal(served.headers["content-disposition"], 'inline; filename="digits.txt"');
+    assert.equal(served.headers["cache-control"], "public, max-age=31536000, s-maxage=60");
 
     const download = await t.app.inject({ method: "GET", url: `${path}?download=1`, headers: assetsHost() });
     assert.equal(download.statusCode, 200);
@@ -138,11 +139,13 @@ describe("assets", { skip: skipWithoutDb }, () => {
       headers: { ...assetsHost(), "if-none-match": `"${asset.sha256}"` },
     });
     assert.equal(notModified.statusCode, 304);
+    assert.equal(notModified.headers["cache-control"], "public, max-age=31536000, s-maxage=60");
 
     const ranged = await t.app.inject({ method: "GET", url: path, headers: { ...assetsHost(), range: "bytes=2-4" } });
     assert.equal(ranged.statusCode, 206);
     assert.equal(ranged.body, "234");
     assert.equal(ranged.headers["content-range"], "bytes 2-4/10");
+    assert.equal(ranged.headers["cache-control"], "public, max-age=31536000, s-maxage=60");
 
     const rangedDownload = await t.app.inject({
       method: "GET",

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { adminSetup } from "../../src/db/schema.js";
+import { eq } from "drizzle-orm";
+import { adminSessions, adminSetup } from "../../src/db/schema.js";
 import { hashToken } from "../../src/lib/tokens.js";
 import { authenticateSession, createSession } from "../../src/services/admin.js";
 import { apiHost, draftHost, multipart, skipWithoutDb, startTestApp, type TestApp } from "../helpers/app.js";
@@ -167,5 +168,55 @@ describe("dashboard guard", { skip: skipWithoutDb }, () => {
       const res = await t.app.inject({ method: "GET", url, headers: draftHost("some-draft") });
       assert.equal(res.statusCode, 404, url);
     }
+  });
+
+  it("serves static files without looking up the session, while pages still require one", async () => {
+    const { cookie } = await session();
+    const stale = new Date(0);
+    await t.db.update(adminSessions).set({ lastSeenAt: stale });
+    const lastSeen = async () => (await t.db.select({ lastSeenAt: adminSessions.lastSeenAt }).from(adminSessions)).map((row) => row.lastSeenAt?.getTime());
+
+    const css = await t.app.inject({ method: "GET", url: "/static/app.css", headers: { ...apiHost(), cookie } });
+    assert.equal(css.statusCode, 200);
+    assert.deepEqual(new Set(await lastSeen()), new Set([0]));
+
+    const page = await t.app.inject({ method: "GET", url: "/", headers: { ...apiHost(), cookie } });
+    assert.equal(page.statusCode, 200);
+    assert.ok((await lastSeen()).some((time) => time !== 0));
+
+    const locked = await t.app.inject({ method: "GET", url: "/", headers: apiHost() });
+    assert.equal(locked.statusCode, 302);
+    assert.equal(locked.headers["cache-control"], "no-store");
+  });
+
+  it("links every static file at a versioned URL served as immutable", async () => {
+    const { cookie } = await session();
+    const urls = new Set<string>();
+    for (const url of ["/", "/assets", "/settings/security"]) {
+      const res = await t.app.inject({ method: "GET", url, headers: { ...apiHost(), cookie } });
+      assert.equal(res.statusCode, 200, url);
+      for (const match of res.body.matchAll(/(?:href|src)="(\/static\/[^"]+)"/g)) {
+        urls.add(match[1] ?? "");
+      }
+    }
+    const manifest = await t.app.inject({ method: "GET", url: "/manifest.webmanifest", headers: apiHost() });
+    assert.equal(manifest.headers["cache-control"], "public, max-age=60, must-revalidate");
+    for (const icon of manifest.json<{ icons: { src: string }[] }>().icons) {
+      urls.add(icon.src);
+    }
+    for (const name of ["app.css", "favicon.svg", "favicon.ico", "apple-touch-icon.png", "localtime.js", "table-search.js", "webauthn.js", "icon-192.png"]) {
+      assert.ok([...urls].some((url) => url.startsWith(`/static/${name}?v=`)), name);
+    }
+    for (const url of urls) {
+      assert.match(url, /\?v=[0-9a-f]{12}$/, url);
+      const res = await t.app.inject({ method: "GET", url, headers: apiHost() });
+      assert.equal(res.statusCode, 200, url);
+      assert.equal(res.headers["cache-control"], "public, max-age=31536000, immutable", url);
+    }
+
+    const unversioned = await t.app.inject({ method: "GET", url: "/static/app.css?v=stale", headers: apiHost() });
+    assert.equal(unversioned.headers["cache-control"], "public, max-age=60, must-revalidate");
+    const rootFavicon = await t.app.inject({ method: "GET", url: "/favicon.ico", headers: apiHost() });
+    assert.equal(rootFavicon.headers["cache-control"], "public, max-age=60, must-revalidate");
   });
 });
