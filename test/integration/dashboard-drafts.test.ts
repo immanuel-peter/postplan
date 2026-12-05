@@ -224,7 +224,7 @@ describe("dashboard drafts list", { skip: skipWithoutDb }, () => {
     assert.match(html, /<table class="data-table drafts-table" id="drafts-table">/);
     assert.match(html, /<input type="search" placeholder="Search drafts…" aria-label="Search drafts"[^>]* data-table-search="drafts-table"/);
     assert.match(html, /<tr class="empty-row search-empty" hidden><td colspan="6">No drafts match your search\.<\/td><\/tr>/);
-    assert.match(html, /<script src="\/static\/table-search\.js" defer><\/script>/);
+    assert.match(html, /<script src="\/static\/table-search\.js\?v=[0-9a-f]{12}" defer><\/script>/);
 
     const script = await t.app.inject({ method: "GET", url: "/static/table-search.js", headers: apiHost() });
     assert.equal(script.statusCode, 200);

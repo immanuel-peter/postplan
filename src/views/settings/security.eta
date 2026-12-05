@@ -108,7 +108,7 @@
   <p class="panel-foot">Sessions last 7 days. Locking ends this one only.</p>
 </section>
 
-<script src="/static/webauthn.js"></script>
+<script src="<%= it.staticUrl("webauthn.js") %>"></script>
 <script>
   (function () {
     var button = document.getElementById("add-passkey");

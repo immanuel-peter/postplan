@@ -99,7 +99,7 @@ describe("dashboard assets page", { skip: skipWithoutDb }, () => {
     assert.doesNotMatch(one, /<tr class="empty-row">/);
     assert.match(one, /<input type="search" placeholder="Search assets…" aria-label="Search assets"[^>]* data-table-search="assets-table"/);
     assert.match(one, /<tr class="empty-row search-empty" hidden><td colspan="4">No assets match your search\.<\/td><\/tr>/);
-    assert.match(one, /<script src="\/static\/table-search\.js" defer><\/script>/);
+    assert.match(one, /<script src="\/static\/table-search\.js\?v=[0-9a-f]{12}" defer><\/script>/);
 
     const row = rowFor(one, "chart.png");
     assert.ok(row.includes(`<a class="thumb-sm" href="/assets/${png.id}" aria-label="Open chart.png">`));
@@ -266,7 +266,7 @@ describe("dashboard assets page", { skip: skipWithoutDb }, () => {
       detail,
       /<td class="col-time hide-xs"><time datetime="\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z" data-local>\d{4}-\d\d-\d\d \d\d:\d\d<\/time><\/td>/,
     );
-    assert.match(detail, /<script src="\/static\/localtime\.js" defer><\/script>/);
+    assert.match(detail, /<script src="\/static\/localtime\.js\?v=[0-9a-f]{12}" defer><\/script>/);
   });
 
   it("shows the detail page with an in-place description, Reference rows, and no SHA", async () => {

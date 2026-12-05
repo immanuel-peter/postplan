@@ -17,7 +17,7 @@
     <p class="note">Lost every passkey? <a href="/setup">Use your recovery secret</a> to enroll a replacement.</p>
   </div>
 <% } %>
-<script src="/static/webauthn.js"></script>
+<script src="<%= it.staticUrl("webauthn.js") %>"></script>
 <script>
   (function () {
     var button = document.getElementById("unlock");

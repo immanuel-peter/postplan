@@ -10,10 +10,10 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/app.css?v=<%= it.cssVersion %>" />
-    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
-    <link rel="icon" href="/static/favicon.ico" />
-    <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
+    <link rel="stylesheet" href="<%= it.staticUrl("app.css") %>" />
+    <link rel="icon" href="<%= it.staticUrl("favicon.svg") %>" type="image/svg+xml" />
+    <link rel="icon" href="<%= it.staticUrl("favicon.ico") %>" />
+    <link rel="apple-touch-icon" href="<%= it.staticUrl("apple-touch-icon.png") %>" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <% if (it.theme === "light" || it.theme === "dark") { %>
     <meta name="theme-color" content="<%= it.theme === "dark" ? "#161513" : "#f6f5f2" %>" />
@@ -22,7 +22,7 @@
     <meta name="theme-color" content="#161513" media="(prefers-color-scheme: dark)" />
     <% } %>
     <script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");</script>
-    <script src="/static/localtime.js" defer></script>
+    <script src="<%= it.staticUrl("localtime.js") %>" defer></script>
   </head>
   <body>
     <div class="wrap">
