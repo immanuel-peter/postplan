@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import type { S3Client } from "@aws-sdk/client-s3";
 import type { Database } from "../db/client.js";
 import { draftVersions, drafts, idempotencyKeys } from "../db/schema.js";
@@ -507,20 +507,22 @@ export async function getVersionForPublic(
   slug: string,
   versionNumber?: number,
 ): Promise<{ draft: DraftRecord; version: VersionRecord } | null> {
-  const draft = await getDraftBySlug(db, slug);
-  if (!draft) {
-    return null;
-  }
-  const number = versionNumber ?? draft.currentVersion;
   const [row] = await db
-    .select()
-    .from(draftVersions)
-    .where(and(eq(draftVersions.draftId, draft.id), eq(draftVersions.versionNumber, number)))
+    .select({ draft: drafts, version: draftVersions })
+    .from(drafts)
+    .innerJoin(
+      draftVersions,
+      and(
+        eq(draftVersions.draftId, drafts.id),
+        eq(draftVersions.versionNumber, versionNumber ?? drafts.currentVersion),
+      ),
+    )
+    .where(and(eq(drafts.slug, slug), ne(drafts.status, "deleted")))
     .limit(1);
   if (!row) {
     return null;
   }
-  return { draft, version: asVersion(row) };
+  return { draft: asDraft(row.draft), version: asVersion(row.version) };
 }
 
 export async function latestVersion(db: Database, draftId: string): Promise<VersionRecord | null> {
