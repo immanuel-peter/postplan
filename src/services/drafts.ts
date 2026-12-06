@@ -405,14 +405,6 @@ export async function getDraft(db: Database, id: string): Promise<DraftRecord | 
   return asDraft(row);
 }
 
-export async function getDraftBySlug(db: Database, slug: string): Promise<DraftRecord | null> {
-  const [row] = await db.select().from(drafts).where(eq(drafts.slug, slug)).limit(1);
-  if (!row || row.status === "deleted") {
-    return null;
-  }
-  return asDraft(row);
-}
-
 /** The status of whatever Draft holds `slug`, deleted ones included; null if none ever did. */
 export async function draftStatusBySlug(db: Database, slug: string): Promise<DraftStatus | null> {
   const [row] = await db.select({ status: drafts.status }).from(drafts).where(eq(drafts.slug, slug)).limit(1);

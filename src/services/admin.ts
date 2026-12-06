@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lt } from "drizzle-orm";
 import type { Database } from "../db/client.js";
 import { adminChallenges, adminCredentials, adminSessions, adminSetup } from "../db/schema.js";
 import { CHALLENGE_TTL_MS, SESSION_TTL_MS, newSecret } from "../lib/admin-auth.js";
@@ -332,9 +332,4 @@ export async function revokeSession(db: Database, id: string): Promise<boolean> 
 
 export async function revokeAllSessions(db: Database): Promise<void> {
   await db.update(adminSessions).set({ revokedAt: new Date() }).where(isNull(adminSessions.revokedAt));
-}
-
-export async function credentialCount(db: Database): Promise<number> {
-  const [row] = await db.select({ count: sql<number>`count(*)` }).from(adminCredentials);
-  return Number(row?.count ?? 0);
 }
