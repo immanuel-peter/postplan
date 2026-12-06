@@ -1,5 +1,6 @@
 import { loadConfig } from "./config.js";
 import { createDb } from "./db/client.js";
+import { latestMigrationTag } from "./db/journal.js";
 import { createS3, ensureBucket } from "./lib/s3.js";
 import { buildApp } from "./app.js";
 import { assetUrls, backfillThumbnails } from "./services/assets.js";
@@ -32,7 +33,7 @@ async function main() {
       port: config.port,
       nodeEnv: config.nodeEnv,
     }),
-    migrationVersion: "0003_powerful_mentor",
+    migrationVersion: latestMigrationTag(),
   });
 
   const close = async () => {
