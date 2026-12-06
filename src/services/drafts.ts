@@ -341,7 +341,7 @@ export async function listDrafts(input: {
   status?: DraftStatus;
   repository?: string;
   query?: string;
-  cursor?: string;
+  cursor?: Date;
   limit: number;
 }): Promise<{ items: DraftRecord[]; nextCursor: string | null }> {
   const status = input.status ?? "active";
@@ -356,7 +356,7 @@ export async function listDrafts(input: {
   }
   conditions.push(...searchConditions([drafts.title, drafts.description, drafts.repositoryName], input.query));
   if (input.cursor) {
-    conditions.push(lt(drafts.updatedAt, new Date(input.cursor)));
+    conditions.push(lt(drafts.updatedAt, input.cursor));
   }
 
   const rows = await input.db

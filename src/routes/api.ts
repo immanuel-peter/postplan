@@ -245,6 +245,17 @@ function parseListLimit(raw: string | undefined): { ok: true; limit: number } | 
   return { ok: true, limit: Math.min(n, 100) };
 }
 
+function parseListCursor(raw: string | undefined): { ok: true; cursor?: Date } | { ok: false } {
+  if (raw === undefined || raw === "") {
+    return { ok: true };
+  }
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) {
+    return { ok: false };
+  }
+  return { ok: true, cursor: new Date(ms) };
+}
+
 function parsePatchDraftBody(body: unknown): { ok: true; fields: PatchDraftFields } | { ok: false; detail: string } {
   if (!isRecord(body)) {
     return { ok: false, detail: "JSON object required" };
@@ -528,17 +539,20 @@ export async function registerApiRoutes(app: FastifyInstance, deps: AppDeps): Pr
         if (!limitParsed.ok) {
           return sendProblem(reply, problem(400, "Bad Request", "limit must be an integer from 1 to 100"));
         }
+        const cursorParsed = parseListCursor(queryField(request.query, "cursor"));
+        if (!cursorParsed.ok) {
+          return sendProblem(reply, problem(400, "Bad Request", "cursor must be an ISO-8601 timestamp"));
+        }
 
         const repository = queryField(request.query, "repository");
         const query = queryField(request.query, "q");
-        const cursor = queryField(request.query, "cursor");
         const listed = await listDrafts({
           db: deps.db,
           limit: limitParsed.limit,
           ...(statusParsed.status !== undefined ? { status: statusParsed.status } : {}),
           ...(repository !== undefined ? { repository } : {}),
           ...(query !== undefined ? { query } : {}),
-          ...(cursor !== undefined ? { cursor } : {}),
+          ...(cursorParsed.cursor !== undefined ? { cursor: cursorParsed.cursor } : {}),
         });
 
         const versions = await latestVersions(
@@ -1008,18 +1022,18 @@ export async function registerApiRoutes(app: FastifyInstance, deps: AppDeps): Pr
         if (!limitParsed.ok) {
           return sendProblem(reply, problem(400, "Bad Request", "limit must be an integer from 1 to 100"));
         }
+        const cursorParsed = parseListCursor(queryField(request.query, "cursor"));
+        if (!cursorParsed.ok) {
+          return sendProblem(reply, problem(400, "Bad Request", "cursor must be an ISO-8601 timestamp"));
+        }
 
         const query = queryField(request.query, "q");
-        const cursor = queryField(request.query, "cursor");
         const listed = await listAssets({
           db: deps.db,
           limit: limitParsed.limit,
           ...(query !== undefined ? { query } : {}),
-          ...(cursor !== undefined ? { cursor } : {}),
+          ...(cursorParsed.cursor !== undefined ? { cursor: cursorParsed.cursor } : {}),
         });
-        if (isServiceError(listed)) {
-          return sendServiceError(reply, listed);
-        }
         return {
           items: listed.items.map((item) => toAssetResponse(item, deps.assetUrls)),
           nextCursor: listed.nextCursor,

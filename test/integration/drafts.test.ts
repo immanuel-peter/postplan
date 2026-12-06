@@ -354,6 +354,14 @@ describe("draft lifecycle", { skip: skipWithoutDb }, () => {
       headers: { ...apiHost(), ...auth },
     });
     assert.equal(bad.statusCode, 400);
+
+    const badCursor = await t.app.inject({
+      method: "GET",
+      url: "/api/v1/drafts?cursor=not-a-date",
+      headers: { ...apiHost(), ...auth },
+    });
+    assert.equal(badCursor.statusCode, 400);
+    assert.match(badCursor.headers["content-type"] ?? "", /^application\/problem\+json/);
   });
 
   it("searches the draft list with ?q=", async () => {
