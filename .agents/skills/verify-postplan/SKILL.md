@@ -46,7 +46,7 @@ $S/doctor.sh
 Read-only. Run it after launch and whenever anything looks off. `FAIL` lines mean stop and fix before driving:
 
 - container running and healthy, started from this checkout, `PORT=3005`
-- `/readyz` ok. Ignore its `migration` field: it is a hardcoded string in `src/server.ts`. The real check is the next line.
+- `/readyz` ok (Postgres, Garage, and latest migration tag)
 - migrations applied == entries in `drizzle/meta/_journal.json`
 - image newer than every file in `src/`, `drizzle/`, package files, Dockerfile (`WARN` → rerun `launch.sh`)
 - bootstrap token from `.env` accepted by `/api/v1/me`
