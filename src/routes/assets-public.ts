@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import type { AppDeps } from "../app.js";
 import { ASSET_DOCUMENT_CSP, IMMUTABLE_CACHE_CONTROL, RENDITION_CACHE_CONTROL } from "../lib/csp.js";
 import { sendError } from "../lib/errors.js";
+import { assetsHostConstraint } from "../lib/host.js";
 import { getObjectStream } from "../lib/s3.js";
 import type { AssetRecord } from "../services/assets.js";
 import { getAsset, parseAssetPath } from "../services/assets.js";
@@ -21,11 +22,6 @@ type AssetQuery = {
 };
 
 type Disposition = "inline" | "attachment";
-
-function assetsHostConstraint(baseDomain: string): RegExp {
-  const escaped = baseDomain.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^assets\\.${escaped}(?::\\d+)?$`, "i");
-}
 
 function encodeRfc5987(value: string): string {
   return encodeURIComponent(value).replace(

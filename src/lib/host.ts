@@ -77,9 +77,23 @@ export function assetOrigin(input: { baseDomain: string; port: number; nodeEnv: 
   return `https://assets.${input.baseDomain}`;
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 export function dashboardHostConstraint(baseDomain: string): RegExp {
-  const escaped = baseDomain.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = escapeRegex(baseDomain);
   return new RegExp(`^(?:${escaped}|localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?$`, "i");
+}
+
+export function draftHostConstraint(baseDomain: string): RegExp {
+  const escaped = escapeRegex(baseDomain);
+  return new RegExp(`^(?!assets\\.)[^./]+\\.${escaped}(?::\\d+)?$`, "i");
+}
+
+export function assetsHostConstraint(baseDomain: string): RegExp {
+  const escaped = escapeRegex(baseDomain);
+  return new RegExp(`^assets\\.${escaped}(?::\\d+)?$`, "i");
 }
 
 export function isDashboardHostKind(kind: HostKind["kind"]): boolean {
