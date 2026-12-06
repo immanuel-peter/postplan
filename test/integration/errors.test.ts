@@ -179,6 +179,24 @@ describe("error pages and problem+json", { skip: skipWithoutDb }, () => {
     const bad = badJson.json<ProblemBody>();
     assert.equal(bad.title, "Bad Request");
     assert.equal(bad.retryable, false);
+
+    for (const [label, headers, detail] of [
+      ["missing bearer token", apiHost(), "missing bearer token"],
+      ["invalid bearer token", { ...apiHost(), authorization: "Bearer pp_invalid" }, "invalid token"],
+    ] as const) {
+      const unauth = await t.app.inject({ method: "GET", url: "/api/v1/drafts?limit=1", headers });
+      assert.equal(unauth.statusCode, 401, label);
+      assert.match(unauth.headers["content-type"] ?? "", /^application\/problem\+json/);
+      assert.deepEqual(unauth.json<ProblemBody>(), {
+        type: "about:blank",
+        title: "Unauthorized",
+        status: 401,
+        detail,
+        instance: "/api/v1/drafts",
+        requestId: unauth.headers["x-request-id"],
+        retryable: false,
+      });
+    }
   });
 
   it("ignores a client-sent request id", async () => {

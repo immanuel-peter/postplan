@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { FastifyRequest } from "fastify";
 import {
   errorStatus,
@@ -97,5 +100,39 @@ describe("isRetryableStatus", () => {
     for (const status of [400, 401, 403, 404, 409, 410, 413, 501]) {
       assert.equal(isRetryableStatus(status), false, String(status));
     }
+  });
+});
+
+function walkTs(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...walkTs(full));
+    } else if (entry.name.endsWith(".ts")) {
+      files.push(full);
+    }
+  }
+  return files;
+}
+
+describe("problem+json ownership", () => {
+  it("routes every application/problem+json response through src/lib/problems.ts", () => {
+    const srcRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src");
+    const offenders: string[] = [];
+    for (const file of walkTs(srcRoot)) {
+      const rel = relative(srcRoot, file).replaceAll("\\", "/");
+      if (rel === "lib/problems.ts") {
+        continue;
+      }
+      if (readFileSync(file, "utf8").includes("application/problem+json")) {
+        offenders.push(`src/${rel}`);
+      }
+    }
+    assert.deepEqual(
+      offenders,
+      [],
+      `Direct "application/problem+json" responses found outside src/lib/problems.ts: ${offenders.join(", ")}. Use sendProblem(reply, problem(...)) from src/lib/problems.ts so instance, requestId, and retryable are always populated.`,
+    );
   });
 });
