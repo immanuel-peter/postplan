@@ -1,8 +1,15 @@
 import type { FastifyInstance } from "fastify";
 import type { AppDeps } from "../app.js";
-import { readCookie, relyingParty, sessionCookieName } from "./admin-auth.js";
+import {
+  allowedOrigins,
+  csrfToken,
+  originAllowed,
+  readCookie,
+  relyingParty,
+  sessionCookieName,
+} from "./admin-auth.js";
 import { isDashboardHostKind } from "./host.js";
-import { hashToken, hashesEqual } from "./tokens.js";
+import { hashesEqual } from "./tokens.js";
 import { authenticateSession, setupState } from "../services/admin.js";
 
 /**
@@ -50,13 +57,7 @@ function bodyCsrf(body: unknown): string | null {
 export function registerAdminGuard(app: FastifyInstance, deps: AppDeps): void {
   const rp = relyingParty(deps.config);
   const cookieName = sessionCookieName(rp);
-  const origins = rp.secure
-    ? [rp.origin]
-    : [
-        rp.origin,
-        `http://localhost:${String(deps.config.port)}`,
-        `http://127.0.0.1:${String(deps.config.port)}`,
-      ];
+  const origins = allowedOrigins(rp, deps.config.port);
 
   app.addHook("onRequest", async (request, reply) => {
     if (!isDashboardHostKind(request.hostKind.kind)) {
@@ -88,7 +89,7 @@ export function registerAdminGuard(app: FastifyInstance, deps: AppDeps): void {
       });
       if (session) {
         request.adminSession = session;
-        request.adminCsrf = hashToken(`csrf:${session.id}`, deps.config.tokenPepper);
+        request.adminCsrf = csrfToken(session.id, deps.config.tokenPepper);
       }
     }
 
@@ -112,12 +113,7 @@ export function registerAdminGuard(app: FastifyInstance, deps: AppDeps): void {
     }
 
     if (!isRead(request.method)) {
-      const origin = request.headers.origin;
-      const allowed =
-        typeof origin === "string" && origin !== ""
-          ? origins.includes(origin)
-          : refererAllowed(request.headers.referer, origins);
-      if (!allowed) {
+      if (!originAllowed(request.headers, origins)) {
         return reply.code(403).type("text/plain").send("bad origin");
       }
     }
@@ -146,15 +142,4 @@ export function registerAdminGuard(app: FastifyInstance, deps: AppDeps): void {
       return reply.code(403).type("text/plain").send("bad csrf");
     }
   });
-}
-
-function refererAllowed(referer: string | undefined, origins: string[]): boolean {
-  if (typeof referer !== "string" || referer === "") {
-    return false;
-  }
-  try {
-    return origins.includes(new URL(referer).origin);
-  } catch {
-    return false;
-  }
 }

@@ -1,6 +1,7 @@
 import type { FastifyRequest } from "fastify";
 import { MAX_ASSET_BYTES } from "../services/assets.js";
 import { MAX_HTML_BYTES } from "./html.js";
+import { parseVersionNumber } from "./request.js";
 
 export type MultipartFields = {
   html: Buffer | null;
@@ -51,11 +52,7 @@ export function parseExpectedVersion(input: {
     return null;
   }
   const unquoted = raw.replace(/^"+|"+$/g, "");
-  const n = Number.parseInt(unquoted, 10);
-  if (!Number.isInteger(n) || n < 1) {
-    return null;
-  }
-  return n;
+  return parseVersionNumber(unquoted);
 }
 
 export type AssetUploadFile = {

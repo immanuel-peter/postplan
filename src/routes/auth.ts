@@ -13,8 +13,10 @@ import type { AppDeps } from "../app.js";
 import {
   CHALLENGE_TTL_MS,
   SESSION_TTL_MS,
+  allowedOrigins,
   challengeCookieName,
   createRateLimiter,
+  originAllowed,
   sessionCookieName,
   readCookie,
   relyingParty,
@@ -53,37 +55,6 @@ type IdParams = { id: string };
 
 const setupLimiter = createRateLimiter({ limit: 10, windowMs: 15 * 60 * 1000 });
 const unlockLimiter = createRateLimiter({ limit: 30, windowMs: 15 * 60 * 1000 });
-
-export function csrfToken(sessionId: string, pepper: string): string {
-  return hashToken(`csrf:${sessionId}`, pepper);
-}
-
-/**
- * Drafts run untrusted JavaScript on sibling subdomains, which are same-site: `SameSite=Lax` alone
- * does not keep them out, so every browser mutation needs an exact-origin match too.
- */
-function allowedOrigins(rp: RelyingParty, port: number): string[] {
-  if (rp.secure) {
-    return [rp.origin];
-  }
-  return [rp.origin, `http://localhost:${String(port)}`, `http://127.0.0.1:${String(port)}`];
-}
-
-function originAllowed(request: FastifyRequest, origins: string[]): boolean {
-  const origin = request.headers.origin;
-  if (typeof origin === "string" && origin !== "") {
-    return origins.includes(origin);
-  }
-  const referer = request.headers.referer;
-  if (typeof referer === "string" && referer !== "") {
-    try {
-      return origins.includes(new URL(referer).origin);
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
 
 function clientKey(request: FastifyRequest): string {
   return request.ip;
@@ -220,7 +191,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
       return;
     }
     noStore(reply);
-    if (!originAllowed(request, origins)) {
+    if (!originAllowed(request.headers, origins)) {
       return reply.code(403).type("text/plain").send("bad origin");
     }
     const state = await setupState(deps.db);
@@ -284,7 +255,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
       return;
     }
     noStore(reply);
-    if (!originAllowed(request, origins)) {
+    if (!originAllowed(request.headers, origins)) {
       return problem(reply, 403, "bad origin");
     }
     if (!unlockLimiter.check(clientKey(request))) {
@@ -312,7 +283,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
       return;
     }
     noStore(reply);
-    if (!originAllowed(request, origins)) {
+    if (!originAllowed(request.headers, origins)) {
       return problem(reply, 403, "bad origin");
     }
     const challengeId = readCookie(request.headers.cookie, challengeCookie);
@@ -379,7 +350,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
       return;
     }
     noStore(reply);
-    if (!originAllowed(request, origins)) {
+    if (!originAllowed(request.headers, origins)) {
       return problem(reply, 403, "bad origin");
     }
     if (!request.adminSession) {
@@ -411,7 +382,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
       return;
     }
     noStore(reply);
-    if (!originAllowed(request, origins)) {
+    if (!originAllowed(request.headers, origins)) {
       return problem(reply, 403, "bad origin");
     }
     const challengeId = readCookie(request.headers.cookie, challengeCookie);
