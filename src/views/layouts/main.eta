@@ -43,5 +43,27 @@
       </nav>
       <%~ it.body %>
     </div>
+    <% if (it.toast) { %>
+      <div class="toast" role="status" aria-atomic="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m5 12 4 4 10-10" />
+        </svg>
+        <span data-message="<%= it.toast %>"></span>
+        <noscript><%= it.toast %></noscript>
+      </div>
+      <script>
+        (function () {
+          var toast = document.querySelector(".toast");
+          var label = toast.querySelector("[data-message]");
+          // Populate the live region after it has entered the accessibility tree.
+          requestAnimationFrame(function () {
+            requestAnimationFrame(function () { label.textContent = label.dataset.message; });
+          });
+          function dismiss() { toast.remove(); }
+          window.setTimeout(dismiss, 3000);
+          window.addEventListener("pagehide", dismiss, { once: true });
+        })();
+      </script>
+    <% } %>
   </body>
 </html>

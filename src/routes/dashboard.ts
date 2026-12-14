@@ -5,6 +5,7 @@ import { sendError } from "../lib/errors.js";
 import { dashboardHostConstraint, isDashboardHostKind } from "../lib/host.js";
 import { parseTheme, THEME_COOKIE_MAX_AGE, THEMES, themeCookieName, type Theme } from "../lib/theme.js";
 import { formatStamp, isoStamp, shortCommit } from "../lib/time.js";
+import { setToast, takeToast } from "../lib/toast.js";
 import { hashesEqual } from "../lib/tokens.js";
 import {
   deleteDraft,
@@ -354,12 +355,14 @@ async function renderKeys(
 }
 
 export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDeps): Promise<void> {
+  const rp = relyingParty(deps.config);
   const dashboardOnly = { constraints: { host: dashboardHostConstraint(deps.config.baseDomain) } };
 
   app.get<{ Querystring: { show?: unknown } }>("/", dashboardOnly, async (request, reply) => {
     if (!isDashboardHost(request)) {
       return;
     }
+    takeToast(request, reply, rp);
     const show = parseShow(request.query.show);
     const drafts = await listActiveDraftsForDashboard(deps.db);
     const list = buildDraftList(drafts, deps.urls, show);
@@ -454,6 +457,7 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
       return sendError(request, reply, 404);
     }
     void purgeDraftCards({ s3: deps.s3, bucket: deps.config.s3Bucket, log: request.log }, deleted.id);
+    setToast(reply, rp, "draftDeleted");
     return reply.redirect("/");
   });
 
@@ -475,6 +479,7 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
     if (!isDashboardHost(request)) {
       return;
     }
+    takeToast(request, reply, rp);
     return renderKeys(reply, deps, { secret: null, error: null, csrf: request.adminCsrf });
   });
 
@@ -499,11 +504,11 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
     if (isServiceError(revoked)) {
       return sendError(request, reply, 404);
     }
+    setToast(reply, rp, "keyRevoked");
     return reply.redirect("/settings/keys");
   });
 
-  const themeCookie = themeCookieName(relyingParty(deps.config));
-  const secureCookies = relyingParty(deps.config).secure;
+  const themeCookie = themeCookieName(rp);
 
   app.get("/settings/appearance", dashboardOnly, async (request, reply) => {
     if (!isDashboardHost(request)) {
@@ -526,17 +531,18 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
     if (theme === null) {
       return reply.code(400).type("text/plain").send("unknown theme");
     }
-    reply.header("Set-Cookie", serializeCookie(themeCookie, theme, { maxAge: THEME_COOKIE_MAX_AGE, secure: secureCookies }));
+    reply.header("Set-Cookie", serializeCookie(themeCookie, theme, { maxAge: THEME_COOKIE_MAX_AGE, secure: rp.secure }));
     if (request.headers.accept === "application/json") {
       return reply.code(204).send();
     }
     return reply.redirect("/settings/appearance");
   });
 
-  app.get<{ Querystring: { deleted?: unknown } }>("/assets", dashboardOnly, async (request, reply) => {
+  app.get("/assets", dashboardOnly, async (request, reply) => {
     if (!isDashboardHost(request)) {
       return;
     }
+    takeToast(request, reply, rp);
     const items: AssetItemRow[] = [];
     let totalBytes = 0;
     let cursor: Date | undefined;
@@ -588,8 +594,6 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
       csrf: request.adminCsrf,
       items,
       summary: `${fileCountLabel(items.length)} · ${formatBytes(totalBytes)}`,
-      // Set by the delete redirect so the list can confirm what just happened.
-      deleted: request.query.deleted === "1",
     });
   });
 
@@ -601,12 +605,16 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
         return;
       }
       let uploads: { bytes: Buffer; filename: string; contentType: string }[];
+      let batchSize = 0;
       let suppliedCsrf: string | null = null;
       try {
         uploads = [];
         const parts = request.parts();
         for await (const part of parts) {
           if (part.type !== "file") {
+            if (part.fieldname === "batchSize") {
+              batchSize = Number(part.value);
+            }
             if (part.fieldname === "_csrf" && typeof part.value === "string") {
               suppliedCsrf = part.value;
             }
@@ -652,6 +660,12 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
         if (isServiceError(created)) {
           return reply.code(400).type("text/plain").send(created.detail);
         }
+      }
+      if (request.headers.accept === "application/json") {
+        if (Number.isSafeInteger(batchSize) && batchSize > 0) {
+          setToast(reply, rp, `uploaded-${batchSize}`);
+        }
+        return reply.code(204).send();
       }
       return reply.redirect("/assets");
     },
@@ -747,6 +761,7 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
     if (isServiceError(deleted)) {
       return sendError(request, reply, 404);
     }
-    return reply.redirect("/assets?deleted=1");
+    setToast(reply, rp, "assetDeleted");
+    return reply.redirect("/assets");
   });
 }

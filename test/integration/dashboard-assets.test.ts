@@ -398,10 +398,52 @@ describe("dashboard assets page", { skip: skipWithoutDb }, () => {
       payload: new URLSearchParams({ _csrf: session.csrf }).toString(),
     });
     assert.equal(deleted.statusCode, 302);
-    assert.equal(deleted.headers.location, "/assets?deleted=1");
-    const list = await page("/assets?deleted=1");
-    assert.match(list, /<p class="flash" role="status">Asset deleted\.<\/p>/);
-    assert.doesNotMatch(list, /notes\.pdf/);
+    assert.equal(deleted.headers.location, "/assets");
+    const toast = deleted.cookies.find((item) => item.name === "__Host-postplan_toast");
+    assert.ok(toast?.secure && toast.httpOnly);
+    const list = await t.app.inject({
+      method: "GET",
+      url: "/assets",
+      headers: { ...apiHost(), cookie: `${session.cookie}; ${toast.name}=${toast.value}` },
+    });
+    assert.match(list.body, /class="toast" role="status"[^>]*>[\s\S]*data-message="Asset deleted\."/);
+    assert.doesNotMatch(list.body, /notes\.pdf/);
+    assert.equal(list.cookies.find((item) => item.name === toast.name)?.maxAge, 0);
+    assert.doesNotMatch(await page("/assets?deleted=1"), /class="toast"/);
+  });
+
+  it("only confirms the last successful upload in a batch", async () => {
+    async function upload(batchSize?: string, csrf = session.csrf) {
+      const form = multipart([
+        { name: "_csrf", value: csrf },
+        ...(batchSize ? [{ name: "batchSize", value: batchSize }] : []),
+        { name: "file", filename: "notes.txt", contentType: "text/plain", data: "notes" },
+      ]);
+      return t.app.inject({
+        method: "POST",
+        url: "/assets",
+        headers: { ...apiHost(), cookie: session.cookie, origin: ORIGIN, accept: "application/json", ...form.headers },
+        payload: form.payload,
+      });
+    }
+    const first = await upload();
+    assert.equal(first.statusCode, 204);
+    assert.equal(first.cookies.length, 0);
+    const failed = await upload("2", "wrong");
+    assert.equal(failed.statusCode, 403);
+    assert.equal(failed.cookies.length, 0);
+    for (const [size, message] of [["2", "2 assets uploaded."], ["1", "Asset uploaded."]] as const) {
+      const last = await upload(size);
+      assert.equal(last.statusCode, 204);
+      const toast = last.cookies.find((item) => item.name === "__Host-postplan_toast");
+      assert.ok(toast);
+      const list = await t.app.inject({
+        method: "GET",
+        url: "/assets",
+        headers: { ...apiHost(), cookie: `${session.cookie}; ${toast.name}=${toast.value}` },
+      });
+      assert.ok(list.body.includes(`data-message="${message}"`));
+    }
   });
 
   describe("stepping between assets", () => {
