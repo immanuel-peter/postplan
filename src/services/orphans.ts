@@ -1,4 +1,4 @@
-import { lt } from "drizzle-orm";
+import { eq, lt } from "drizzle-orm";
 import type { S3Client } from "@aws-sdk/client-s3";
 import type { Database } from "../db/client.js";
 import { orphanObjects } from "../db/schema.js";
@@ -26,6 +26,6 @@ export async function cleanupOrphans(input: {
     } catch {
       continue;
     }
-    await input.db.delete(orphanObjects).where(lt(orphanObjects.createdAt, cutoff));
+    await input.db.delete(orphanObjects).where(eq(orphanObjects.objectKey, row.objectKey));
   }
 }
