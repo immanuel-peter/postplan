@@ -1787,17 +1787,6 @@ code {
   font-size: 11px;
 }
 
-/* Assets list: confirmation after a delete. */
-.flash {
-  margin: 0;
-  padding: 0.7rem 0.9rem;
-  border: 1px solid var(--danger-border);
-  border-radius: 10px;
-  background: var(--danger-bg);
-  color: var(--error-text);
-  font-size: 0.9rem;
-}
-
 /* Asset detail: the back link and the pager that steps between neighbouring assets. */
 .crumb-row {
   display: flex;
@@ -1913,6 +1902,46 @@ a.pager-btn:hover {
 }
 
 /* === end Assets pages === */
+
+/* Dashboard confirmations */
+.toast {
+  position: fixed;
+  z-index: 10;
+  right: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 0.75rem 1rem;
+  border-radius: 10px;
+  background: var(--btn);
+  color: var(--btn-text);
+  box-shadow: 0 4px 16px var(--shadow-lg);
+  font-size: 0.9rem;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+@media (max-width: 600px) {
+  .toast {
+    inset-inline: 0;
+    margin-inline: auto;
+    bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .toast {
+    animation: toast-in 160ms ease-out, toast-in 160ms 2840ms ease-in reverse forwards;
+  }
+
+  @keyframes toast-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
 
 /* Settings: vertical tabs beside the active section */
 

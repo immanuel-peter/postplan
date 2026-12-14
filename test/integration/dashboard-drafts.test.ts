@@ -247,6 +247,22 @@ describe("dashboard drafts list", { skip: skipWithoutDb }, () => {
     assert.equal(listRows(await page()).find((row) => row.id === plain.id)?.pressed, "false", "only \"1\" stars");
   });
 
+  it("confirms a dashboard deletion only after it succeeds", async () => {
+    const draft = await createDraft();
+    const remove = () => t.app.inject({
+      method: "POST",
+      url: `/drafts/${draft.id}/delete`,
+      headers: { ...apiHost(), cookie, origin: ORIGIN },
+      payload: { _csrf: csrf },
+    });
+    const deleted = await remove();
+    assert.equal(deleted.headers.location, "/");
+    assert.equal(deleted.cookies.find((item) => item.name === "__Host-postplan_toast")?.value, "draftDeleted");
+    const repeat = await remove();
+    assert.equal(repeat.statusCode, 404);
+    assert.equal(repeat.cookies.length, 0);
+  });
+
   it("404s unknown and deleted drafts", async () => {
     const unknown = await star("01NOSUCHDRAFT", { favorite: "1" });
     assert.equal(unknown.statusCode, 404);

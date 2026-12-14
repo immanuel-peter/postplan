@@ -125,6 +125,31 @@ describe("security and unlock pages", { skip: skipWithoutDb }, () => {
     assert.doesNotMatch(html, /usb/);
   });
 
+  it("only confirms passkey removal on the security page", async () => {
+    const backup = await addCredential(t.db, {
+      credentialId: "cred-temporary",
+      publicKey: "pk",
+      counter: 0,
+      transports: ["internal"],
+      name: "Temporary",
+    });
+    const { cookie, csrf } = await session();
+    const removed = await t.app.inject({
+      method: "POST",
+      url: `/settings/security/passkeys/${backup.id}/delete`,
+      headers: { ...apiHost(), cookie, origin: ORIGIN },
+      payload: { _csrf: csrf },
+    });
+    assert.equal(removed.headers.location, "/settings/security");
+    const toast = removed.cookies.find((item) => item.name === "__Host-postplan_toast");
+    assert.ok(toast);
+    const pending = `${cookie}; ${toast.name}=${toast.value}`;
+    const drafts = await t.app.inject({ method: "GET", url: "/", headers: { ...apiHost(), cookie: pending } });
+    assert.doesNotMatch(drafts.body, /class="toast"/);
+    assert.equal(drafts.cookies.length, 0);
+    assert.match(await getSecurity(pending), /data-message="Passkey removed\."/);
+  });
+
   it("lists sessions without a Signed in column and with a destructive sign-out-everywhere", async () => {
     const other = await session("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Firefox/131.0");
     const current = await session();
@@ -163,7 +188,11 @@ describe("security and unlock pages", { skip: skipWithoutDb }, () => {
     });
     assert.equal(revoked.statusCode, 302);
     assert.equal(revoked.headers.location, "/settings/security");
-    assert.doesNotMatch(await getSecurity(current.cookie), new RegExp(other.id));
+    const toast = revoked.cookies.find((item) => item.name === "__Host-postplan_toast");
+    assert.ok(toast);
+    const after = await getSecurity(`${current.cookie}; ${toast.name}=${toast.value}`);
+    assert.match(after, /data-message="Session revoked\."/);
+    assert.doesNotMatch(after, new RegExp(other.id));
 
     const everywhere = await t.app.inject({
       method: "POST",

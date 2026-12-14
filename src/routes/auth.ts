@@ -26,6 +26,7 @@ import {
 import { dashboardHostConstraint, isDashboardHostKind } from "../lib/host.js";
 import { sendError } from "../lib/errors.js";
 import { formatStamp, isoStamp } from "../lib/time.js";
+import { setToast, takeToast } from "../lib/toast.js";
 import { hashToken, hashesEqual } from "../lib/tokens.js";
 import {
   addCredential,
@@ -458,6 +459,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
       }
     } else {
       await addCredential(deps.db, record);
+      setToast(reply, rp, "passkeyAdded");
       reply.header("Set-Cookie", clearCookie(challengeCookie, rp.secure));
       return reply.send({ ok: true });
     }
@@ -500,6 +502,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
       return;
     }
     noStore(reply);
+    takeToast(request, reply, rp);
     return reply.view("settings/security", await securityViewModel(deps, request));
   });
 
@@ -521,6 +524,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
           error: "That is your only passkey. Add another one before removing it.",
         });
       }
+      setToast(reply, rp, "passkeyRemoved");
       return reply.redirect("/settings/security");
     },
   );
@@ -532,11 +536,12 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
       if (!isDashboardHostKind(request.hostKind.kind)) {
         return;
       }
-      await revokeSession(deps.db, request.params.id);
+      const revoked = await revokeSession(deps.db, request.params.id);
       if (request.adminSession?.id === request.params.id) {
         reply.header("Set-Cookie", clearCookie(sessionCookie, rp.secure));
         return reply.redirect("/unlock");
       }
+      if (revoked) setToast(reply, rp, "sessionRevoked");
       return reply.redirect("/settings/security");
     },
   );

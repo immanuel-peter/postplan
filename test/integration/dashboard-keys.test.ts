@@ -136,7 +136,10 @@ describe("dashboard API keys page", { skip: skipWithoutDb }, () => {
     assert.equal(revoked.statusCode, 302);
     assert.equal(revoked.headers.location, "/settings/keys");
 
-    const after = await getKeys(cookie);
+    const toast = revoked.cookies.find((item) => item.name === "__Host-postplan_toast");
+    assert.ok(toast);
+    const after = await getKeys(`${cookie}; ${toast.name}=${toast.value}`);
+    assert.match(after, /data-message="API key revoked\."/);
     assert.doesNotMatch(after, /CI script<\/div>/);
     assert.match(after, /<span class="panel-count">1<\/span>/);
   });

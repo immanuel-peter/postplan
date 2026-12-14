@@ -1,9 +1,6 @@
 <% layout("../layouts/main") %>
 <h1>Assets</h1>
 <p class="lede">Upload here or with <code>curl -F "file=@photo.png" -F "description=…"</code>.</p>
-<% if (it.deleted) { %>
-  <p class="flash" role="status">Asset deleted.</p>
-<% } %>
 <section class="dropbar" id="dropzone" aria-label="Upload">
   <svg class="dropbar-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M12 16V4" />
@@ -32,14 +29,16 @@
       for (var i = 0; i < files.length; i++) {
         var form = new FormData();
         form.append("_csrf", <%~ JSON.stringify(it.csrf) %>);
+        // Only the last successful request should announce the batch after reload.
+        if (i === files.length - 1) form.append("batchSize", String(files.length));
         form.append("file", files[i]);
         var res;
         try {
-          res = await fetch("/assets", { method: "POST", body: form, credentials: "same-origin" });
+          res = await fetch("/assets", { method: "POST", headers: { Accept: "application/json" }, body: form, credentials: "same-origin" });
         } catch (e) {
           res = null;
         }
-        if (!res || !res.ok) {
+        if (!res || res.status !== 204) {
           showError("Upload failed: " + files[i].name);
           return;
         }
@@ -64,10 +63,10 @@
       });
     });
     zone.addEventListener("drop", function (e) {
-      if (e.dataTransfer && e.dataTransfer.files.length) upload(e.dataTransfer.files);
+      if (e.dataTransfer && e.dataTransfer.files.length) upload(Array.from(e.dataTransfer.files));
     });
     input.addEventListener("change", function () {
-      if (input.files && input.files.length) upload(input.files);
+      if (input.files && input.files.length) upload(Array.from(input.files));
     });
     function pastedName(file, suffix) {
       if (file.name && !/^image\.\w+$/.test(file.name)) return file.name;
