@@ -100,7 +100,7 @@ The CDP session lives on the Playwright page. After `browser_close`, or in a new
 
 **Preview environment (`https://preview.postplan.example`) virtual agent passkey:**
 
-`postplan.example` stands in for the real domain, which is kept out of the repo. Use the preview origin from `POSTPLAN_PREVIEW_URL` (read with `zsh -ic`) or ask the user.
+`postplan.example` stands in for the real domain, which is kept out of the repo. Use the preview origin from `POSTPLAN_PREVIEW_URL` (read with `zsh -ic`) or ask the user. Only `feat/*` and `fix/*` PR branches deploy to the preview environment; `chore/*`, `docs/*`, `refactor/*`, and `test/*` skip preview builds and verify locally only.
 
 To verify or record the deployed preview without touching the user's personal Chrome profile or 1Password passkeys, enroll one dedicated virtual passkey on `preview.postplan.example` alongside the user's passkeys (never on production `https://postplan.example`). It is stored outside the repo at `~/.config/postplan/preview-passkey.json` (mode 600, override with `POSTPLAN_PREVIEW_PASSKEY`), so every git worktree shares it.
 
