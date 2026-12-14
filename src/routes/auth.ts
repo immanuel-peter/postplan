@@ -29,7 +29,6 @@ import { formatStamp, isoStamp } from "../lib/time.js";
 import { hashToken, hashesEqual } from "../lib/tokens.js";
 import {
   addCredential,
-  authenticateSession,
   consumeChallenge,
   createChallenge,
   createSession,
