@@ -21,8 +21,11 @@ describe("parseExpectedVersion", () => {
   it("rejects missing, zero, negative, and non-numeric values", () => {
     assert.equal(parseExpectedVersion({}), null);
     assert.equal(parseExpectedVersion({ header: '"0"' }), null);
+    assert.equal(parseExpectedVersion({ header: '"01"' }), null);
     assert.equal(parseExpectedVersion({ header: "-1" }), null);
     assert.equal(parseExpectedVersion({ header: "abc" }), null);
+    assert.equal(parseExpectedVersion({ header: '"1abc"' }), null);
+    assert.equal(parseExpectedVersion({ header: '"99999999999999999999"' }), null);
     assert.equal(parseExpectedVersion({ header: "*" }), null);
   });
 });

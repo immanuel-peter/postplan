@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   assetOrigin,
+  assetsHostConstraint,
   classifyHost,
   dashboardHostConstraint,
+  draftHostConstraint,
   hostnameFromHeader,
   isDashboardHostKind,
   localDraftUrl,
@@ -103,5 +105,20 @@ describe("dashboard host", () => {
     assert.equal(isDashboardHostKind("draft"), false);
     assert.equal(isDashboardHostKind("assets"), false);
     assert.equal(isDashboardHostKind("reject"), false);
+  });
+
+  it("matches draft and assets host constraints without overlap", () => {
+    const draft = draftHostConstraint(BASE);
+    assert.ok(draft.test("abc123.postplan.domain"));
+    assert.ok(draft.test("abc123.postplan.domain:3000"));
+    assert.ok(!draft.test("assets.postplan.domain"));
+    assert.ok(!draft.test("a.b.postplan.domain"));
+    assert.ok(!draft.test("abc.postplanXdomain"));
+
+    const assets = assetsHostConstraint(BASE);
+    assert.ok(assets.test("assets.postplan.domain"));
+    assert.ok(assets.test("ASSETS.postplan.domain:3000"));
+    assert.ok(!assets.test("abc.postplan.domain"));
+    assert.ok(!assets.test("assets.postplanXdomain"));
   });
 });

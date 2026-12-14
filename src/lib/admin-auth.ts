@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { AppConfig } from "../config.js";
+import { hashToken } from "./tokens.js";
 
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -67,6 +68,40 @@ export function readCookie(header: string | undefined, name: string): string | n
 
 export function newSecret(): string {
   return randomBytes(32).toString("base64url");
+}
+
+export function csrfToken(sessionId: string, pepper: string): string {
+  return hashToken(`csrf:${sessionId}`, pepper);
+}
+
+/**
+ * Drafts run untrusted JavaScript on sibling subdomains, which are same-site: `SameSite=Lax` alone
+ * does not keep them out, so every browser mutation needs an exact-origin match too.
+ */
+export function allowedOrigins(rp: RelyingParty, port: number): string[] {
+  if (rp.secure) {
+    return [rp.origin];
+  }
+  return [rp.origin, `http://localhost:${String(port)}`, `http://127.0.0.1:${String(port)}`];
+}
+
+export function originAllowed(
+  headers: { origin?: string | undefined; referer?: string | undefined },
+  origins: string[],
+): boolean {
+  const origin = headers.origin;
+  if (typeof origin === "string" && origin !== "") {
+    return origins.includes(origin);
+  }
+  const referer = headers.referer;
+  if (typeof referer === "string" && referer !== "") {
+    try {
+      return origins.includes(new URL(referer).origin);
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 /** Sliding-window limiter keyed by client address; setup and unlock attempts are cheap to spam. */

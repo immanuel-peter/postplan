@@ -12,7 +12,7 @@ import {
 import { sendError } from "../lib/errors.js";
 import { sha256Hex } from "../lib/hash.js";
 import { ByteLru } from "../lib/byte-lru.js";
-import { assetOrigin } from "../lib/host.js";
+import { assetOrigin, draftHostConstraint } from "../lib/host.js";
 import { addLinkPreview, previewFingerprint, previewText } from "../lib/link-preview.js";
 import { OG_CARD_REVISION, renderOgCard } from "../lib/og-card.js";
 import { getHtml, ogCardObjectKey } from "../lib/s3.js";
@@ -31,11 +31,6 @@ type VersionParams = {
 type DownloadQuery = {
   download?: unknown;
 };
-
-function draftHostConstraint(baseDomain: string): RegExp {
-  const escaped = baseDomain.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^(?!assets\\.)[^./]+\\.${escaped}(?::\\d+)?$`, "i");
-}
 
 function draftSlug(hostKind: FastifyRequest["hostKind"]): string | null {
   switch (hostKind.kind) {

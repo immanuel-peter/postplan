@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import {
+  allowedOrigins,
   challengeCookieName,
   createRateLimiter,
+  csrfToken,
+  originAllowed,
   readCookie,
   relyingParty,
   serializeCookie,
@@ -67,5 +70,35 @@ describe("createRateLimiter", () => {
     assert.equal(limiter.check("a"), false);
     mock.timers.tick(1);
     assert.equal(limiter.check("a"), true);
+  });
+});
+
+describe("originAllowed and csrfToken", () => {
+  it("allows only exact apex origin in production and loopback aliases locally", () => {
+    const prod = relyingParty(testConfig({ baseDomain: "postplan.domain", nodeEnv: "production" }));
+    assert.deepEqual(allowedOrigins(prod, 3000), ["https://postplan.domain"]);
+
+    const local = relyingParty(testConfig({ baseDomain: "postplan.localhost", port: 3005, nodeEnv: "development" }));
+    assert.deepEqual(allowedOrigins(local, 3005), [
+      "http://postplan.localhost:3005",
+      "http://localhost:3005",
+      "http://127.0.0.1:3005",
+    ]);
+  });
+
+  it("checks Origin first, falls back to Referer origin, and rejects sibling subdomains", () => {
+    const origins = ["https://postplan.domain"];
+    assert.equal(originAllowed({ origin: "https://postplan.domain" }, origins), true);
+    assert.equal(originAllowed({ origin: "https://slug.postplan.domain" }, origins), false);
+    assert.equal(originAllowed({ referer: "https://postplan.domain/settings" }, origins), true);
+    assert.equal(originAllowed({ referer: "https://slug.postplan.domain/" }, origins), false);
+    assert.equal(originAllowed({ referer: "not a url" }, origins), false);
+    assert.equal(originAllowed({}, origins), false);
+  });
+
+  it("derives deterministic per-session CSRF tokens", () => {
+    assert.equal(csrfToken("sess-1", "pepper"), csrfToken("sess-1", "pepper"));
+    assert.notEqual(csrfToken("sess-1", "pepper"), csrfToken("sess-2", "pepper"));
+    assert.notEqual(csrfToken("sess-1", "pepper-a"), csrfToken("sess-1", "pepper-b"));
   });
 });
