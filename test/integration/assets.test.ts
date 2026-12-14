@@ -107,6 +107,14 @@ describe("assets", { skip: skipWithoutDb }, () => {
       "pages must not overlap",
     );
     assert.equal(secondBody.nextCursor, null);
+
+    const badCursor = await t.app.inject({
+      method: "GET",
+      url: "/api/v1/assets?cursor=not-a-date",
+      headers: { ...apiHost(), ...auth },
+    });
+    assert.equal(badCursor.statusCode, 400);
+    assert.match(badCursor.headers["content-type"] ?? "", /^application\/problem\+json/);
   });
 
   it("uploads, serves publicly with CORS, supports ranges, and deletes", async () => {

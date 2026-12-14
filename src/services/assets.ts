@@ -395,18 +395,11 @@ export async function listAssets(input: {
   db: Database;
   limit: number;
   query?: string;
-  cursor?: string | undefined;
-}): Promise<{ items: AssetRecord[]; nextCursor: string | null } | ServiceError> {
-  if (input.cursor !== undefined && Number.isNaN(Date.parse(input.cursor))) {
-    return {
-      kind: "validation",
-      title: "Bad Request",
-      detail: "cursor must be an ISO-8601 timestamp",
-    };
-  }
+  cursor?: Date;
+}): Promise<{ items: AssetRecord[]; nextCursor: string | null }> {
   const conditions: SQL[] = [];
   if (input.cursor) {
-    conditions.push(lt(assets.createdAt, new Date(input.cursor)));
+    conditions.push(lt(assets.createdAt, input.cursor));
   }
   conditions.push(...searchConditions([assets.filename, assets.description], input.query));
 

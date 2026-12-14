@@ -539,16 +539,13 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
     }
     const items: AssetItemRow[] = [];
     let totalBytes = 0;
-    let cursor: string | undefined;
+    let cursor: Date | undefined;
     for (;;) {
       const page = await listAssets({
         db: deps.db,
         limit: DASH_ASSET_PAGE,
         ...(cursor === undefined ? {} : { cursor }),
       });
-      if (isServiceError(page)) {
-        return reply.code(400).type("text/plain").send(page.detail);
-      }
       for (const asset of page.items) {
         if (items.length >= DASH_ASSET_CAP) {
           break;
@@ -583,7 +580,7 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
       if (page.nextCursor == null) {
         break;
       }
-      cursor = page.nextCursor;
+      cursor = new Date(page.nextCursor);
     }
     return reply.view("assets/list", {
       title: "Assets",
