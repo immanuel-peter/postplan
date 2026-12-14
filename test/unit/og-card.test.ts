@@ -9,7 +9,7 @@ describe("renderOgCard", () => {
       title: "Prefix cache hit rates across twelve production workloads",
       description: "Per-workload breakdowns from the November benchmark run.",
       slug: "q7m2xk9v4t1bz8n3w6c0rp5hdy",
-      domain: "postplan.link",
+      domain: "postplan.example",
       version: 3,
     });
     const meta = await sharp(png).metadata();

@@ -8,8 +8,8 @@ type Element = DefaultTreeAdapterMap["element"];
 const preview = {
   title: "Cache hit rates",
   description: "Per-workload",
-  pageUrl: "https://abc.postplan.link/",
-  imageUrl: "https://abc.postplan.link/og.png",
+  pageUrl: "https://abc.postplan.example/",
+  imageUrl: "https://abc.postplan.example/og.png",
 };
 
 function headMetaKeys(html: string): string[] {

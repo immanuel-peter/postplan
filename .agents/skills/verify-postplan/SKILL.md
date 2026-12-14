@@ -98,16 +98,18 @@ Steps (same for setup and recovery; `<mode>` is `setup` or `recovery`):
 
 The CDP session lives on the Playwright page. After `browser_close`, or in a new tab, restore again before the next unlock. Session cookies outlive the page, so a later navigation may already be unlocked.
 
-**Preview environment (`https://preview.postplan.link`) virtual agent passkey:**
+**Preview environment (`https://preview.postplan.example`) virtual agent passkey:**
 
-To verify or record the deployed preview without touching the user's personal Chrome profile or 1Password passkeys, enroll one dedicated virtual passkey on `preview.postplan.link` alongside the user's passkeys (never on production `https://postplan.link`). It is stored outside the repo at `~/.config/postplan/preview-passkey.json` (mode 600, override with `POSTPLAN_PREVIEW_PASSKEY`), so every git worktree shares it.
+`postplan.example` stands in for the real domain, which is kept out of the repo. Use the preview origin from `POSTPLAN_PREVIEW_URL` (read with `zsh -ic`) or ask the user.
+
+To verify or record the deployed preview without touching the user's personal Chrome profile or 1Password passkeys, enroll one dedicated virtual passkey on `preview.postplan.example` alongside the user's passkeys (never on production `https://postplan.example`). It is stored outside the repo at `~/.config/postplan/preview-passkey.json` (mode 600, override with `POSTPLAN_PREVIEW_PASSKEY`), so every git worktree shares it.
 
 - **First-time enrollment (once per preview DB):**
-  1. Ask the user to click **Sign in another device** on `https://preview.postplan.link/settings/security` and provide the one-time handoff link (or open it in Playwright and click `#handoff-unlock`).
-  2. Navigate Playwright to `https://preview.postplan.link/settings/security`, run `attach-authenticator.js`, click `#add-passkey`, and enroll a passkey named `verify-postplan preview agent` (accepting `window.prompt` via Playwright dialog handler).
+  1. Ask the user to click **Sign in another device** on `https://preview.postplan.example/settings/security` and provide the one-time handoff link (or open it in Playwright and click `#handoff-unlock`).
+  2. Navigate Playwright to `https://preview.postplan.example/settings/security`, run `attach-authenticator.js`, click `#add-passkey`, and enroll a passkey named `verify-postplan preview agent` (accepting `window.prompt` via Playwright dialog handler).
   3. Run `$S/passkey-save.sh preview`, execute `.verify/auth/save-passkey.js`, then `rm .verify/auth/save-passkey.js`.
 - **Every later preview run (autonomous):**
-  1. `browser_navigate` → `https://preview.postplan.link/unlock`.
+  1. `browser_navigate` → `https://preview.postplan.example/unlock`.
   2. `$S/passkey-restore.sh preview`, execute `.verify/auth/restore-passkey.js`, click `#unlock`, then `rm .verify/auth/restore-passkey.js`.
   3. For multi-session tests (e.g. session revocation), open a second isolated browser context, restore the same preview passkey, and unlock — never revoke the user's sessions or remove their passkeys.
 
