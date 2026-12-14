@@ -257,17 +257,9 @@ export async function addVersion(input: {
     return { kind: "validation", title: valid.title, detail: valid.detail };
   }
 
-  const [existing] = await input.db.select().from(drafts).where(eq(drafts.id, input.draftId)).limit(1);
-  if (!existing || existing.status === "deleted") {
-    return { kind: "not_found", title: "Not found", detail: "draft not found" };
-  }
-
-  const next = existing.currentVersion + 1;
-  const objectKey = versionObjectKey(input.draftId, next);
-  await putHtml({ client: input.s3, bucket: input.bucket, objectKey, bytes: valid.bytes });
-
+  let uploadedKey: string | null = null;
   try {
-    const result = await input.db.transaction(async (tx) => {
+    return await input.db.transaction(async (tx) => {
       const [row] = await tx
         .select()
         .from(drafts)
@@ -288,6 +280,10 @@ export async function addVersion(input: {
 
       const now = new Date();
       const versionNumber = row.currentVersion + 1;
+      const objectKey = versionObjectKey(input.draftId, versionNumber);
+      await putHtml({ client: input.s3, bucket: input.bucket, objectKey, bytes: valid.bytes });
+      uploadedKey = objectKey;
+
       await tx.insert(draftVersions).values({
         draftId: input.draftId,
         versionNumber,
@@ -329,9 +325,10 @@ export async function addVersion(input: {
         },
       };
     });
-    return result;
   } catch (error) {
-    await recordOrphan(input.db, objectKey);
+    if (uploadedKey) {
+      await recordOrphan(input.db, uploadedKey);
+    }
     throw error;
   }
 }

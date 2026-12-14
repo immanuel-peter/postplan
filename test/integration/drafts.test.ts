@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, before, describe, it } from "node:test";
+import { PutObjectCommand } from "@aws-sdk/client-s3";
 import sharp from "sharp";
 import {
   apiHost,
@@ -260,6 +262,66 @@ describe("draft lifecycle", { skip: skipWithoutDb }, () => {
 
     const replay = await addVersion(draft.id, htmlDoc("z"), { "if-match": '"1"' });
     assert.equal(replay.statusCode, 409, "a second writer on the same base version loses");
+  });
+
+  it("does not write to S3 when addVersion fails precondition", async () => {
+    const draft = (await createDraft(htmlDoc("base"))).json<DraftBody>();
+    const writesBeforeStale = t.s3.writes.length;
+
+    const stale = await addVersion(draft.id, htmlDoc("stale"), { "if-match": '"99"' });
+    assert.equal(stale.statusCode, 409);
+    assert.equal(t.s3.writes.length, writesBeforeStale, "stale 409 must not upload an unused S3 object");
+    assert.equal(t.s3.has(t.config.s3Bucket, `drafts/${draft.id}/versions/2.html`), false);
+  });
+
+  it("serializes concurrent addVersion S3 writes under the row lock", async () => {
+    const draft = (await createDraft(htmlDoc("base"))).json<DraftBody>();
+    const v2Key = `drafts/${draft.id}/versions/2.html`;
+    const originalSend = t.s3.send.bind(t.s3);
+    let v2PutCount = 0;
+    let releaseSecondPut = () => {};
+    const winnerDone = new Promise<void>((resolve) => {
+      releaseSecondPut = resolve;
+    });
+
+    t.s3.send = async (command: unknown) => {
+      if (command instanceof PutObjectCommand && command.input.Key === v2Key) {
+        v2PutCount++;
+        if (v2PutCount === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        } else {
+          await Promise.race([winnerDone, new Promise((resolve) => setTimeout(resolve, 200))]);
+        }
+      }
+      return originalSend(command);
+    };
+
+    try {
+      const htmlA = htmlDoc("<h1>concurrent-a</h1>");
+      const htmlB = htmlDoc("<h1>concurrent-b</h1>");
+      const reqA = addVersion(draft.id, htmlA, { "if-match": '"1"' }).then((res) => {
+        if (res.statusCode === 201) releaseSecondPut();
+        return res;
+      });
+      const reqB = addVersion(draft.id, htmlB, { "if-match": '"1"' }).then((res) => {
+        if (res.statusCode === 201) releaseSecondPut();
+        return res;
+      });
+      const [resA, resB] = await Promise.all([reqA, reqB]);
+
+      const statuses = [resA.statusCode, resB.statusCode].sort();
+      assert.deepEqual(statuses, [201, 409]);
+
+      const winner = resA.statusCode === 201 ? resA.json<DraftBody>() : resB.json<DraftBody>();
+      const served = await t.app.inject({ method: "GET", url: "/v/2?download=1", headers: draftHost(draft.slug) });
+      assert.equal(served.statusCode, 200);
+      const servedSha = createHash("sha256").update(served.rawPayload).digest("hex");
+      assert.equal(servedSha, winner.contentSha256, "S3 contents must match the committed winner");
+      assert.equal(v2PutCount, 1, "only the winning writer may write versions/2.html to S3");
+    } finally {
+      releaseSecondPut();
+      t.s3.send = originalSend;
+    }
   });
 
   it("replays idempotent creates and rejects key reuse with a different body", async () => {
