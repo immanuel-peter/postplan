@@ -4,11 +4,11 @@ Single-tenant, self-hosted HTML publishing: a Fastify app that serves self-conta
 
 ## Architecture
 
-- Production: dashboard at `https://postplan.link`, Drafts at `https://{slug}.postplan.link`.
+- Production: dashboard at `https://postplan.example`, Drafts at `https://{slug}.postplan.example`.
 - One app serves both host classes by host dispatch; deployed on Hostess (app, managed Postgres, private Garage S3, cloudflared tunnel — roster and config in `hostess.yml`).
 - Drafts hold append-only, gap-free Versions; a publish always creates the next number. Status is `active` (publicly served) or `deleted` (soft-deleted).
 - Dashboard is Eta SSR on the apex only, behind one passkey identity, no owner table. Draft hosts serve public HTML only, with a CSP that allows inline CSS/JS, fonts embedded as `data:` URIs, images/media from the assets host, and `connect-src *`, plus link-preview meta tags and a `/og.png` card.
-- API at `/api/v1` — live contract at `https://postplan.link/openapi.json`, `Authorization: Bearer pp_…` tokens.
+- API at `/api/v1` — live contract at `https://postplan.example/openapi.json`, `Authorization: Bearer pp_…` tokens.
 
 Product rules:
 

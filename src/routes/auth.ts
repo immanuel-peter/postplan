@@ -12,6 +12,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppDeps } from "../app.js";
 import {
   CHALLENGE_TTL_MS,
+  HANDOFF_TTL_MS,
   SESSION_TTL_MS,
   allowedOrigins,
   challengeCookieName,
@@ -25,13 +26,17 @@ import {
 } from "../lib/admin-auth.js";
 import { dashboardHostConstraint, isDashboardHostKind } from "../lib/host.js";
 import { sendError } from "../lib/errors.js";
+import { newId } from "../lib/ids.js";
+import { renderQrSvg } from "../lib/qr.js";
 import { formatStamp, isoStamp } from "../lib/time.js";
 import { setToast, takeToast } from "../lib/toast.js";
 import { hashToken, hashesEqual } from "../lib/tokens.js";
 import {
   addCredential,
   consumeChallenge,
+  consumeDeviceHandoff,
   createChallenge,
+  createDeviceHandoff,
   createSession,
   enrollFirstCredential,
   enrollRecoveryCredential,
@@ -39,6 +44,7 @@ import {
   listCredentials,
   listSessions,
   markCredentialUsed,
+  peekDeviceHandoff,
   removeCredential,
   revokeAllSessions,
   revokeSession,
@@ -47,14 +53,21 @@ import {
 } from "../services/admin.js";
 import { readField } from "../lib/request.js";
 
-/** One admin identity: a fixed WebAuthn user handle, no owner table. */
-const ADMIN_USER_ID = new TextEncoder().encode("postplan-admin");
-const ADMIN_USER_NAME = "admin";
+/** Fresh WebAuthn user handle per enrollment so password managers never overwrite an existing key. */
+function registrationUser(label?: string): { userID: Uint8Array<ArrayBuffer>; userName: string } {
+  const trimmed = (label ?? "").trim().slice(0, 64);
+  return {
+    userID: new TextEncoder().encode(newId()),
+    userName: trimmed === "" ? "admin" : trimmed,
+  };
+}
 
 type IdParams = { id: string };
+type TokenParams = { token: string };
 
 const setupLimiter = createRateLimiter({ limit: 10, windowMs: 15 * 60 * 1000 });
 const unlockLimiter = createRateLimiter({ limit: 30, windowMs: 15 * 60 * 1000 });
+const handoffLimiter = createRateLimiter({ limit: 20, windowMs: 15 * 60 * 1000 });
 
 function clientKey(request: FastifyRequest): string {
   return request.ip;
@@ -98,10 +111,10 @@ function deviceLabel(userAgent: string | null): string {
         : /Safari\//.test(ua)
           ? "Safari"
           : "Browser";
-  const os = /Mac OS X/.test(ua)
-    ? "macOS"
-    : /iPhone|iPad/.test(ua)
-      ? "iOS"
+  const os = /iPhone|iPad/.test(ua)
+    ? "iOS"
+    : /Mac OS X/.test(ua)
+      ? "macOS"
       : /Android/.test(ua)
         ? "Android"
         : /Windows/.test(ua)
@@ -227,11 +240,12 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
       });
     }
 
+    const user = registrationUser();
     const options = await generateRegistrationOptions({
       rpName: rp.name,
       rpID: rp.id,
-      userName: ADMIN_USER_NAME,
-      userID: ADMIN_USER_ID,
+      userName: user.userName,
+      userID: user.userID,
       attestationType: "none",
       authenticatorSelection: { residentKey: "required", userVerification: "required" },
     });
@@ -265,13 +279,12 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
     if (credentials.length === 0) {
       return problem(reply, 409, "no passkey enrolled");
     }
+    // Every passkey is enrolled as a discoverable credential (`residentKey: "required"`). Omitting
+    // `allowCredentials` avoids stale transport hints that break synced passkeys on iOS Safari and
+    // suppress cross-device QR prompts in fresh browsers.
     const options = await generateAuthenticationOptions({
       rpID: rp.id,
       userVerification: "required",
-      allowCredentials: credentials.map((credential) => ({
-        id: credential.credentialId,
-        transports: credential.transports,
-      })),
     });
     const id = await createChallenge(deps.db, "authenticate", options.challenge);
     setChallengeCookie(reply, rp, id);
@@ -359,18 +372,15 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
     if (readField(request.body, "_csrf") !== request.adminCsrf) {
       return problem(reply, 403, "bad csrf");
     }
-    const credentials = await listCredentials(deps.db);
+    const label = readField(request.body, "name") ?? undefined;
+    const user = registrationUser(label || "Passkey");
     const options = await generateRegistrationOptions({
       rpName: rp.name,
       rpID: rp.id,
-      userName: ADMIN_USER_NAME,
-      userID: ADMIN_USER_ID,
+      userName: user.userName,
+      userID: user.userID,
       attestationType: "none",
       authenticatorSelection: { residentKey: "required", userVerification: "required" },
-      excludeCredentials: credentials.map((credential) => ({
-        id: credential.credentialId,
-        transports: credential.transports,
-      })),
     });
     const id = await createChallenge(deps.db, "register_add", options.challenge);
     setChallengeCookie(reply, rp, id);
@@ -555,6 +565,101 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AppDeps): P
     return reply.redirect("/unlock");
   });
 
+  app.post("/settings/security/handoff", dashboardOnly, async (request, reply) => {
+    if (!isDashboardHostKind(request.hostKind.kind)) {
+      return;
+    }
+    noStore(reply);
+    if (!handoffLimiter.check(clientKey(request))) {
+      return reply.code(429).view("settings/security", {
+        ...(await securityViewModel(deps, request)),
+        error: "Too many sign-in links created. Wait a few minutes and try again.",
+      });
+    }
+    const { token, expiresAt } = await createDeviceHandoff(deps.db, deps.config.tokenPepper);
+    const url = `${rp.origin}/unlock/handoff/${token}`;
+    return reply.view("settings/security", {
+      ...(await securityViewModel(deps, request)),
+      handoff: {
+        url,
+        qrSvg: renderQrSvg(url),
+        expiresAtIso: isoStamp(expiresAt),
+        ttlSeconds: Math.floor(HANDOFF_TTL_MS / 1000),
+      },
+    });
+  });
+
+  app.get<{ Params: TokenParams }>("/unlock/handoff/:token", dashboardOnly, async (request, reply) => {
+    if (!isDashboardHostKind(request.hostKind.kind)) {
+      return;
+    }
+    noStore(reply);
+    reply.header("Referrer-Policy", "same-origin");
+    if (request.adminSession) {
+      return reply.redirect("/");
+    }
+    if (!unlockLimiter.check(clientKey(request))) {
+      return reply.code(429).view("auth/handoff", {
+        title: "Too many attempts",
+        valid: false,
+        token: null,
+        error: "Too many attempts. Wait a few minutes and try again.",
+        sameOriginReferrer: true,
+      });
+    }
+    const valid = await peekDeviceHandoff(deps.db, deps.config.tokenPepper, request.params.token);
+    return reply.code(valid ? 200 : 410).view("auth/handoff", {
+      title: valid ? "Unlock this browser" : "Link expired",
+      valid,
+      token: valid ? request.params.token : null,
+      error: null,
+      sameOriginReferrer: true,
+    });
+  });
+
+  app.post<{ Params: TokenParams }>("/unlock/handoff/:token", dashboardOnly, async (request, reply) => {
+    if (!isDashboardHostKind(request.hostKind.kind)) {
+      return;
+    }
+    noStore(reply);
+    reply.header("Referrer-Policy", "same-origin");
+    if (!originAllowed(request.headers, origins)) {
+      return reply.code(403).type("text/plain").send("bad origin");
+    }
+    if (!unlockLimiter.check(clientKey(request))) {
+      return reply.code(429).view("auth/handoff", {
+        title: "Too many attempts",
+        valid: false,
+        token: null,
+        error: "Too many attempts. Wait a few minutes and try again.",
+        sameOriginReferrer: true,
+      });
+    }
+    const consumed = await consumeDeviceHandoff(deps.db, deps.config.tokenPepper, request.params.token);
+    if (!consumed) {
+      return reply.code(410).view("auth/handoff", {
+        title: "Link expired",
+        valid: false,
+        token: null,
+        error: null,
+        sameOriginReferrer: true,
+      });
+    }
+    const session = await createSession({
+      db: deps.db,
+      pepper: deps.config.tokenPepper,
+      userAgent: request.headers["user-agent"] ?? null,
+    });
+    reply.header(
+      "Set-Cookie",
+      serializeCookie(sessionCookie, session.token, {
+        maxAge: Math.floor(SESSION_TTL_MS / 1000),
+        secure: rp.secure,
+      }),
+    );
+    return reply.redirect("/");
+  });
+
 }
 
 async function securityViewModel(
@@ -571,6 +676,7 @@ async function securityViewModel(
     tab: "security",
     csrf: request.adminCsrf,
     error: null,
+    handoff: null,
     // The last passkey cannot be removed, so the page does not offer it.
     removable: credentials.length > 1,
     passkeys: credentials.map((credential) => ({

@@ -57,7 +57,7 @@ describe("wantsHtml", () => {
 });
 
 describe("renderErrorPage", () => {
-  const base = { surface: "draft" as const, host: "fern.postplan.link", requestId: "req_1", theme: "system" as const };
+  const base = { surface: "draft" as const, host: "fern.postplan.example", requestId: "req_1", theme: "system" as const };
 
   it("offers Try again only when a retry can help", () => {
     assert.match(renderErrorPage({ ...base, status: 500 }), />Try again</);

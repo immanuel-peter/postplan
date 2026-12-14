@@ -48,16 +48,49 @@ function pkMessage(code) {
   }
 }
 
+function pkClientError(err, mode) {
+  const name = err && err.name ? err.name : "";
+  if (name === "NotAllowedError") {
+    return mode === "enroll"
+      ? "Passkey creation was cancelled or timed out. Try again."
+      : "Passkey sign-in was cancelled, or no matching passkey was found on this device.";
+  }
+  if (name === "InvalidStateError") {
+    return "This authenticator already has that passkey.";
+  }
+  if (name === "NotSupportedError") {
+    return "This browser doesn’t support passkeys.";
+  }
+  return err && err.message
+    ? err.message
+    : mode === "enroll"
+      ? "That passkey wasn’t created."
+      : "That passkey wasn’t verified. Try again.";
+}
+
 async function postplanUnlock(next) {
+  if (!navigator.credentials || !window.PublicKeyCredential) {
+    throw new Error("This browser doesn’t support passkeys.");
+  }
   const options = await pkPost("/auth/login/options", {});
   options.challenge = pkDecode(options.challenge);
-  if (options.allowCredentials) {
+  if (options.allowCredentials && options.allowCredentials.length > 0) {
     options.allowCredentials = options.allowCredentials.map((item) => ({
       ...item,
       id: pkDecode(item.id),
     }));
+  } else {
+    delete options.allowCredentials;
   }
-  const credential = await navigator.credentials.get({ publicKey: options });
+  let credential;
+  try {
+    credential = await navigator.credentials.get({ publicKey: options });
+  } catch (err) {
+    throw new Error(pkClientError(err, "unlock"));
+  }
+  if (!credential) {
+    throw new Error("No passkey was returned. Try again.");
+  }
   await pkPost("/auth/login/verify", {
     id: credential.id,
     rawId: pkEncode(credential.rawId),
@@ -75,16 +108,29 @@ async function postplanUnlock(next) {
 }
 
 async function postplanEnroll(options, name, csrf) {
+  if (!navigator.credentials || !window.PublicKeyCredential) {
+    throw new Error("This browser doesn’t support passkeys.");
+  }
   const publicKey = { ...options };
   publicKey.challenge = pkDecode(publicKey.challenge);
   publicKey.user = { ...publicKey.user, id: pkDecode(publicKey.user.id) };
-  if (publicKey.excludeCredentials) {
+  if (publicKey.excludeCredentials && publicKey.excludeCredentials.length > 0) {
     publicKey.excludeCredentials = publicKey.excludeCredentials.map((item) => ({
       ...item,
       id: pkDecode(item.id),
     }));
+  } else {
+    delete publicKey.excludeCredentials;
   }
-  const credential = await navigator.credentials.create({ publicKey });
+  let credential;
+  try {
+    credential = await navigator.credentials.create({ publicKey });
+  } catch (err) {
+    throw new Error(pkClientError(err, "enroll"));
+  }
+  if (!credential) {
+    throw new Error("That passkey wasn’t created.");
+  }
   const transports = credential.response.getTransports ? credential.response.getTransports() : [];
   await pkPost("/auth/register/verify", {
     name,

@@ -98,6 +98,21 @@ Steps (same for setup and recovery; `<mode>` is `setup` or `recovery`):
 
 The CDP session lives on the Playwright page. After `browser_close`, or in a new tab, restore again before the next unlock. Session cookies outlive the page, so a later navigation may already be unlocked.
 
+**Preview environment (`https://preview.postplan.example`) virtual agent passkey:**
+
+`postplan.example` stands in for the real domain, which is kept out of the repo. Use the preview origin from `POSTPLAN_PREVIEW_URL` (read with `zsh -ic`) or ask the user.
+
+To verify or record the deployed preview without touching the user's personal Chrome profile or 1Password passkeys, enroll one dedicated virtual passkey on `preview.postplan.example` alongside the user's passkeys (never on production `https://postplan.example`). It is stored outside the repo at `~/.config/postplan/preview-passkey.json` (mode 600, override with `POSTPLAN_PREVIEW_PASSKEY`), so every git worktree shares it.
+
+- **First-time enrollment (once per preview DB):**
+  1. Ask the user to click **Sign in another device** on `https://preview.postplan.example/settings/security` and provide the one-time handoff link (or open it in Playwright and click `#handoff-unlock`).
+  2. Navigate Playwright to `https://preview.postplan.example/settings/security`, run `attach-authenticator.js`, click `#add-passkey`, and enroll a passkey named `verify-postplan preview agent` (accepting `window.prompt` via Playwright dialog handler).
+  3. Run `$S/passkey-save.sh preview`, execute `.verify/auth/save-passkey.js`, then `rm .verify/auth/save-passkey.js`.
+- **Every later preview run (autonomous):**
+  1. `browser_navigate` → `https://preview.postplan.example/unlock`.
+  2. `$S/passkey-restore.sh preview`, execute `.verify/auth/restore-passkey.js`, click `#unlock`, then `rm .verify/auth/restore-passkey.js`.
+  3. For multi-session tests (e.g. session revocation), open a second isolated browser context, restore the same preview passkey, and unlock — never revoke the user's sessions or remove their passkeys.
+
 **Driving pages:** prefer form actions and ids from the Eta views over text and coordinates. Nav: `a[href="/"]`, `a[href="/assets"]`, `a[href="/settings"]` (tabs `/settings/keys`, `/settings/security`, `/settings/appearance`), `form[action="/lock"] button`. Draft delete, asset delete and token revoke open an in-page `<dialog>`: wait for `#delete-dialog` / `#revoke-dialog`, screenshot it, click its `button[data-confirm]`. Native `confirm()` only appears as a fallback in browsers without `<dialog>`, so `browser_handle_dialog` is not needed. Multi-step flows are fastest as one `browser_run_code_unsafe` snippet that returns the observed state as JSON and saves screenshots with `page.screenshot({ path: '<RUN relative to repo>/NN-<what>.png' })`. Never return secret values (e.g. `#new-secret` text) from a snippet: return a shape check instead (`startsWith('pp_')`, length). Every dashboard POST needs the page's `_csrf` hidden input and a matching `Origin`, so submit the real forms. Never hand-craft dashboard POSTs with curl.
 
 ## 5. Evidence
@@ -165,8 +180,8 @@ When the task ends in a pull request, put the visual proof in the PR body. Do it
 | `psql.sh "<sql>"` | read-only query against the stack's Postgres |
 | `field.sh <file> <key>` | print one field of a saved JSON body (`ID=$($S/field.sh "$RUN/01-create.body" id)`) |
 | `secret-fill.sh setup\|recovery` | generate `.verify/auth/fill-secret.js` (fills `#secret` on `/setup` without exposing it) |
-| `passkey-save.sh` | generate `.verify/auth/save-passkey.js` (writes the virtual credential to `passkey.json`) |
-| `passkey-restore.sh` | generate `.verify/auth/restore-passkey.js` (re-attaches the saved credential) |
+| `passkey-save.sh [local\|preview]` | generate `.verify/auth/save-passkey.js` (writes the virtual credential to `.verify/auth/passkey.json` or `~/.config/postplan/preview-passkey.json`) |
+| `passkey-restore.sh [local\|preview]` | generate `.verify/auth/restore-passkey.js` (re-attaches the saved local or preview credential) |
 | `oneshot.mjs` | the one-request `127.0.0.1` hop the three generators use; not called directly |
 | `cleanup.sh <run>` | delete created resources, stop the stack if this run started it |
 | `playwright/attach-authenticator.js` | `browser_run_code_unsafe` filename: add a fresh virtual authenticator |

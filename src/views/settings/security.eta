@@ -58,18 +58,51 @@
 <section class="panel" aria-labelledby="sessions-title">
   <div class="panel-head">
     <h3 id="sessions-title">Sessions</h3>
-    <form method="post" action="/settings/security/sessions/revoke-all">
-      <input type="hidden" name="_csrf" value="<%= it.csrf %>" />
-      <button class="btn btn-danger" type="submit">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-          <path d="M16 17l5-5-5-5" />
-          <path d="M21 12H9" />
-        </svg>
-        <span>Sign out everywhere</span>
-      </button>
-    </form>
+    <div class="panel-actions">
+      <form method="post" action="/settings/security/handoff">
+        <input type="hidden" name="_csrf" value="<%= it.csrf %>" />
+        <button class="btn btn-secondary" type="submit" id="handoff-device">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1" />
+            <rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" />
+            <path d="M14 14h3v3h-3z" />
+            <path d="M20 14v3h-1" />
+            <path d="M14 20h3" />
+            <path d="M20 20h.01" />
+          </svg>
+          <span>Sign in another device</span>
+        </button>
+      </form>
+      <form method="post" action="/settings/security/sessions/revoke-all">
+        <input type="hidden" name="_csrf" value="<%= it.csrf %>" />
+        <button class="btn btn-danger" type="submit">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <path d="M16 17l5-5-5-5" />
+            <path d="M21 12H9" />
+          </svg>
+          <span>Sign out everywhere</span>
+        </button>
+      </form>
+    </div>
   </div>
+  <% if (it.handoff) { %>
+    <div class="handoff-panel" id="handoff-panel">
+      <div class="handoff-qr"><%~ it.handoff.qrSvg %></div>
+      <div class="handoff-body">
+        <p class="handoff-title">Scan with your phone or open this one-time link on another browser.</p>
+        <p class="handoff-meta">
+          <span id="handoff-countdown" data-expires="<%= it.handoff.expiresAtIso %>">Expires in 3:00</span> · Single use · Shown once
+        </p>
+        <pre><code id="handoff-url"><%= it.handoff.url %></code></pre>
+        <div class="handoff-actions">
+          <button class="btn-copy" type="button" id="copy-handoff">Copy link</button>
+          <a class="btn btn-sm btn-secondary" href="/settings/security">Done</a>
+        </div>
+      </div>
+    </div>
+  <% } %>
   <table class="data-table">
     <thead>
       <tr>
@@ -128,7 +161,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
-          body: JSON.stringify({ _csrf: csrf }),
+          body: JSON.stringify({ _csrf: csrf, name: name }),
         });
         if (!response.ok) {
           throw new Error("Could not start enrollment.");
@@ -140,5 +173,41 @@
         error.hidden = false;
       }
     });
+
+    var copyHandoff = document.getElementById("copy-handoff");
+    var handoffUrl = document.getElementById("handoff-url");
+    if (copyHandoff && handoffUrl) {
+      copyHandoff.addEventListener("click", function () {
+        var text = handoffUrl.textContent || "";
+        navigator.clipboard.writeText(text).then(function () {
+          copyHandoff.textContent = "Copied";
+          setTimeout(function () { copyHandoff.textContent = "Copy link"; }, 1500);
+        });
+      });
+    }
+
+    var countdown = document.getElementById("handoff-countdown");
+    if (countdown) {
+      var expiresMs = Date.parse(countdown.getAttribute("data-expires") || "");
+      if (!Number.isNaN(expiresMs)) {
+        var tick = function () {
+          var remaining = Math.max(0, Math.ceil((expiresMs - Date.now()) / 1000));
+          if (remaining === 0) {
+            countdown.textContent = "Link expired";
+            countdown.classList.add("is-expired");
+            return false;
+          }
+          var mins = Math.floor(remaining / 60);
+          var secs = String(remaining % 60).padStart(2, "0");
+          countdown.textContent = "Expires in " + mins + ":" + secs;
+          return true;
+        };
+        if (tick()) {
+          var timer = setInterval(function () {
+            if (!tick()) clearInterval(timer);
+          }, 1000);
+        }
+      }
+    }
   })();
 </script>
