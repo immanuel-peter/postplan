@@ -6,12 +6,13 @@ One passkey identity guards the dashboard. No email, password, or signup. Drafts
 
 - First-run setup: `/setup` with `ADMIN_SETUP_SECRET` → enroll page (`#device`, `#enroll`) → `/`
 - Recovery: `/setup` in "Recover access" mode with `ADMIN_RECOVERY_SECRET`. Wipes all passkeys and sessions, single use per secret. Once spent, `/setup` redirects to `/unlock`.
-- Unlock: `/unlock` (`h1.unlock-title` "Welcome!") → `#unlock` ("Unlock with passkey") → WebAuthn assertion → redirect to `next` or `/`; failure shows `#unlock-error` and relabels the button "Try again"
+- Unlock: `/unlock` (`h1.unlock-title` "Welcome!") → `#unlock` ("Unlock with passkey") → discoverable WebAuthn assertion (no `allowCredentials`) → redirect to `next` or `/`; failure shows `#unlock-error` and relabels the button "Try again"
+- Device handoff: from `/settings/security`, `form[action="/settings/security/handoff"]` (`#handoff-device`, "Sign in another device") renders `#handoff-panel` once with an inline SVG QR code, live 3-minute countdown, and copyable `/unlock/handoff/{token}` URL. Opening that URL in another browser (`GET` does not consume it, sends `Referrer-Policy: same-origin`) shows `#handoff-unlock` ("Unlock this browser"); submitting `POST /unlock/handoff/{token}` consumes the token once, creates a session, and redirects to `/`. Reusing or letting it expire returns 410 ("Link expired"). "Sign out everywhere" invalidates pending handoff links too.
 - Recovery link on the unlock page (`a[href="/setup"]`, "Use your recovery secret") whenever `ADMIN_RECOVERY_SECRET` is set, even after it is spent (then `/setup` just redirects to `/unlock`)
 - Lock: nav `form[action="/lock"] button` (`title="Lock"`; icon-only at `max-width: 480px`) → back to `/unlock`
 - Security tab `/settings/security`:
-  - **Passkeys** (`h3#passkeys-title`): add with `button#add-passkey` (register_add flow, errors in `#passkey-error`); remove with `form[action="/settings/security/passkeys/{id}/delete"]`, button `aria-label="Remove <name>"`, shown only while more than one passkey is enrolled
-  - **Sessions** (`h3#sessions-title`): revoke one with `form[action="/settings/security/sessions/{id}/revoke"]`, button `aria-label="Revoke <label>"` (not rendered for the current session; use Lock for that); revoke all with `form[action="/settings/security/sessions/revoke-all"]` ("Sign out everywhere")
+  - **Passkeys** (`h3#passkeys-title`): add with `button#add-passkey` (register_add flow with unique `userID` and labeled `userName`, errors in `#passkey-error`); remove with `form[action="/settings/security/passkeys/{id}/delete"]`, button `aria-label="Remove <name>"`, shown only while more than one passkey is enrolled
+  - **Sessions** (`h3#sessions-title`): sign in another device with `form[action="/settings/security/handoff"]` (`#handoff-device`); revoke one with `form[action="/settings/security/sessions/{id}/revoke"]`, button `aria-label="Revoke <label>"` (not rendered for the current session; use Lock for that); revoke all with `form[action="/settings/security/sessions/revoke-all"]` ("Sign out everywhere")
 - Guarding: without a session, GETs redirect (302) to `/unlock?next=…` (to `/setup` while setup is open) and mutations get 403 `locked`. With a session, mutations need exact `Origin` and `_csrf` (403 `bad origin` / `bad csrf`).
 
 ## How to get to it (user POV)

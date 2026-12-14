@@ -1,7 +1,7 @@
 import { and, eq, gt, isNull, lt } from "drizzle-orm";
 import type { Database } from "../db/client.js";
 import { adminChallenges, adminCredentials, adminSessions, adminSetup } from "../db/schema.js";
-import { CHALLENGE_TTL_MS, SESSION_TTL_MS, newSecret } from "../lib/admin-auth.js";
+import { CHALLENGE_TTL_MS, HANDOFF_TTL_MS, SESSION_TTL_MS, newSecret } from "../lib/admin-auth.js";
 import { newId } from "../lib/ids.js";
 import { hashToken, hashesEqual } from "../lib/tokens.js";
 
@@ -12,7 +12,8 @@ export type ChallengeOperation =
   | "authenticate"
   | "register_setup"
   | "register_recovery"
-  | "register_add";
+  | "register_add"
+  | "device_handoff";
 
 export type CredentialRecord = {
   id: string;
@@ -189,6 +190,7 @@ export async function enrollRecoveryCredential(
       return null;
     }
     await tx.delete(adminCredentials);
+    await tx.delete(adminChallenges).where(eq(adminChallenges.operation, "device_handoff"));
     await tx.update(adminSessions).set({ revokedAt: new Date() }).where(isNull(adminSessions.revokedAt));
     const credential = {
       id: newId(),
@@ -251,6 +253,62 @@ export async function consumeChallenge(
     )
     .returning({ challenge: adminChallenges.challenge, secretHash: adminChallenges.secretHash });
   return row ?? null;
+}
+
+export async function createDeviceHandoff(
+  db: Database,
+  pepper: string,
+): Promise<{ token: string; expiresAt: Date }> {
+  const now = new Date();
+  const token = newSecret();
+  const expiresAt = new Date(now.getTime() + HANDOFF_TTL_MS);
+  await db.delete(adminChallenges).where(lt(adminChallenges.expiresAt, now));
+  await db.insert(adminChallenges).values({
+    id: hashToken(token, pepper),
+    challenge: "",
+    operation: "device_handoff",
+    secretHash: null,
+    createdAt: now,
+    expiresAt,
+  });
+  return { token, expiresAt };
+}
+
+export async function peekDeviceHandoff(
+  db: Database,
+  pepper: string,
+  token: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: adminChallenges.id })
+    .from(adminChallenges)
+    .where(
+      and(
+        eq(adminChallenges.id, hashToken(token, pepper)),
+        eq(adminChallenges.operation, "device_handoff"),
+        gt(adminChallenges.expiresAt, new Date()),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+export async function consumeDeviceHandoff(
+  db: Database,
+  pepper: string,
+  token: string,
+): Promise<boolean> {
+  const [row] = await db
+    .delete(adminChallenges)
+    .where(
+      and(
+        eq(adminChallenges.id, hashToken(token, pepper)),
+        eq(adminChallenges.operation, "device_handoff"),
+        gt(adminChallenges.expiresAt, new Date()),
+      ),
+    )
+    .returning({ id: adminChallenges.id });
+  return row !== undefined;
 }
 
 export async function createSession(input: {
@@ -331,5 +389,6 @@ export async function revokeSession(db: Database, id: string): Promise<boolean> 
 }
 
 export async function revokeAllSessions(db: Database): Promise<void> {
+  await db.delete(adminChallenges).where(eq(adminChallenges.operation, "device_handoff"));
   await db.update(adminSessions).set({ revokedAt: new Date() }).where(isNull(adminSessions.revokedAt));
 }

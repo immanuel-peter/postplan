@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { adminSetup } from "../../src/db/schema.js";
+import { eq } from "drizzle-orm";
+import { adminChallenges, adminSetup } from "../../src/db/schema.js";
 import { hashToken } from "../../src/lib/tokens.js";
 import {
   addCredential,
@@ -204,6 +205,190 @@ describe("security and unlock pages", { skip: skipWithoutDb }, () => {
     assert.equal(everywhere.headers.location, "/unlock");
     const locked = await t.app.inject({ method: "GET", url: "/settings/security", headers: { ...apiHost(), cookie: current.cookie } });
     assert.equal(locked.statusCode, 302);
+  });
+
+  it("issues discoverable login options without allowCredentials and unique user handles per passkey", async () => {
+    const loginOptions = await t.app.inject({
+      method: "POST",
+      url: "/auth/login/options",
+      headers: { ...apiHost(), origin: ORIGIN },
+      payload: {},
+    });
+    assert.equal(loginOptions.statusCode, 200, loginOptions.body);
+    const loginBody = loginOptions.json<{ rpId: string; userVerification: string; allowCredentials?: unknown[] }>();
+    assert.equal(loginBody.rpId, "postplan.test");
+    assert.equal(loginBody.userVerification, "required");
+    assert.equal(loginBody.allowCredentials?.length ?? 0, 0);
+
+    const { cookie, csrf } = await session();
+    const first = await t.app.inject({
+      method: "POST",
+      url: "/auth/register/options",
+      headers: { ...apiHost(), cookie, origin: ORIGIN },
+      payload: { _csrf: csrf, name: "Mac 3" },
+    });
+    assert.equal(first.statusCode, 200, first.body);
+    const firstBody = first.json<{ user: { id: string; name: string }; excludeCredentials?: unknown[] }>();
+    assert.equal(firstBody.user.name, "Mac 3");
+    assert.equal(firstBody.excludeCredentials?.length ?? 0, 0);
+
+    const second = await t.app.inject({
+      method: "POST",
+      url: "/auth/register/options",
+      headers: { ...apiHost(), cookie, origin: ORIGIN },
+      payload: { _csrf: csrf, name: "iPhone" },
+    });
+    assert.equal(second.statusCode, 200, second.body);
+    const secondBody = second.json<{ user: { id: string; name: string }; excludeCredentials?: unknown[] }>();
+    assert.equal(secondBody.user.name, "iPhone");
+    assert.notEqual(secondBody.user.id, firstBody.user.id);
+    assert.equal(secondBody.excludeCredentials?.length ?? 0, 0);
+  });
+
+  it("supports one-time device handoff links with QR codes, non-consuming GET, and single-use POST", async () => {
+    const { cookie, csrf } = await session("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0");
+
+    // Mint a handoff link from Settings › Security.
+    const created = await t.app.inject({
+      method: "POST",
+      url: "/settings/security/handoff",
+      headers: { ...apiHost(), cookie, origin: ORIGIN },
+      payload: { _csrf: csrf },
+    });
+    assert.equal(created.statusCode, 200, created.body);
+    assert.equal(created.headers["cache-control"], "no-store");
+    assert.match(created.body, /id="handoff-panel"/);
+    assert.match(created.body, /role="img" aria-label="QR code for one-time sign-in link"/);
+    const match = /id="handoff-url">https:\/\/postplan\.test\/unlock\/handoff\/([A-Za-z0-9_-]+)<\/code>/.exec(
+      created.body,
+    );
+    assert.ok(match?.[1], "handoff URL should be rendered in the security page");
+    const token = match[1];
+
+    // Refreshing /settings/security does not replay the one-time handoff panel.
+    const reloaded = await getSecurity(cookie);
+    assert.doesNotMatch(reloaded, /id="handoff-panel"/);
+
+    // An already-signed-in browser visiting the link redirects to / without consuming the token.
+    const alreadySignedIn = await t.app.inject({
+      method: "GET",
+      url: `/unlock/handoff/${token}`,
+      headers: { ...apiHost(), cookie },
+    });
+    assert.equal(alreadySignedIn.statusCode, 302);
+    assert.equal(alreadySignedIn.headers.location, "/");
+    assert.equal(alreadySignedIn.headers["referrer-policy"], "same-origin");
+
+    // Repeated GETs on a signed-out browser do not consume the token (safe against link previews).
+    for (let i = 0; i < 2; i += 1) {
+      const preview = await t.app.inject({
+        method: "GET",
+        url: `/unlock/handoff/${token}`,
+        headers: apiHost(),
+      });
+      assert.equal(preview.statusCode, 200, preview.body);
+      assert.equal(preview.headers["cache-control"], "no-store");
+      assert.equal(preview.headers["referrer-policy"], "same-origin");
+      assert.match(preview.body, /<meta name="referrer" content="same-origin" \/>/);
+      assert.match(preview.body, /id="handoff-unlock"/);
+    }
+
+    // Cross-origin POST is rejected and leaves the token intact.
+    const badOrigin = await t.app.inject({
+      method: "POST",
+      url: `/unlock/handoff/${token}`,
+      headers: { ...apiHost(), origin: "https://evil.test" },
+    });
+    assert.equal(badOrigin.statusCode, 403);
+    assert.equal(badOrigin.body, "bad origin");
+
+    // Valid same-origin POST consumes the token and issues a session cookie.
+    const unlocked = await t.app.inject({
+      method: "POST",
+      url: `/unlock/handoff/${token}`,
+      headers: {
+        ...apiHost(),
+        origin: ORIGIN,
+        "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1",
+      },
+    });
+    assert.equal(unlocked.statusCode, 302);
+    assert.equal(unlocked.headers.location, "/");
+    assert.equal(unlocked.headers["referrer-policy"], "same-origin");
+    const newSessionCookie = unlocked.cookies.find((item) => item.name === COOKIE);
+    assert.ok(newSessionCookie?.value);
+
+    // The new session can read the dashboard and appears as a distinct device in Sessions.
+    const securityOnNewDevice = await getSecurity(`${COOKIE}=${newSessionCookie.value}`);
+    assert.match(securityOnNewDevice, /Safari · iOS/);
+
+    // Replaying GET or POST on the consumed token returns 410.
+    const replayGet = await t.app.inject({ method: "GET", url: `/unlock/handoff/${token}`, headers: apiHost() });
+    assert.equal(replayGet.statusCode, 410);
+    assert.match(replayGet.body, /Link expired/);
+
+    const replayPost = await t.app.inject({
+      method: "POST",
+      url: `/unlock/handoff/${token}`,
+      headers: { ...apiHost(), origin: ORIGIN },
+    });
+    assert.equal(replayPost.statusCode, 410);
+  });
+
+  it("rejects expired handoff links and invalidates pending ones on sign-out-everywhere", async () => {
+    const { cookie, csrf } = await session();
+
+    const first = await t.app.inject({
+      method: "POST",
+      url: "/settings/security/handoff",
+      headers: { ...apiHost(), cookie, origin: ORIGIN },
+      payload: { _csrf: csrf },
+    });
+    const firstToken = /\/unlock\/handoff\/([A-Za-z0-9_-]+)/.exec(first.body)?.[1];
+    assert.ok(firstToken);
+
+    // Backdate expiry in DB and confirm GET + POST both return 410.
+    const firstHash = hashToken(firstToken, t.config.tokenPepper);
+    await t.db
+      .update(adminChallenges)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(adminChallenges.id, firstHash));
+    assert.equal(
+      (await t.app.inject({ method: "GET", url: `/unlock/handoff/${firstToken}`, headers: apiHost() })).statusCode,
+      410,
+    );
+    assert.equal(
+      (
+        await t.app.inject({
+          method: "POST",
+          url: `/unlock/handoff/${firstToken}`,
+          headers: { ...apiHost(), origin: ORIGIN },
+        })
+      ).statusCode,
+      410,
+    );
+
+    // Mint a second handoff link, then sign out everywhere — pending handoff must be invalidated.
+    const second = await t.app.inject({
+      method: "POST",
+      url: "/settings/security/handoff",
+      headers: { ...apiHost(), cookie, origin: ORIGIN },
+      payload: { _csrf: csrf },
+    });
+    const secondToken = /\/unlock\/handoff\/([A-Za-z0-9_-]+)/.exec(second.body)?.[1];
+    assert.ok(secondToken);
+
+    const revokedAll = await t.app.inject({
+      method: "POST",
+      url: "/settings/security/sessions/revoke-all",
+      headers: { ...apiHost(), cookie, origin: ORIGIN },
+      payload: { _csrf: csrf },
+    });
+    assert.equal(revokedAll.statusCode, 302);
+    assert.equal(
+      (await t.app.inject({ method: "GET", url: `/unlock/handoff/${secondToken}`, headers: apiHost() })).statusCode,
+      410,
+    );
   });
 });
 

@@ -35,7 +35,12 @@ const OPEN_PATHS = new Set([
 ]);
 
 function isOpen(path: string): boolean {
-  return OPEN_PATHS.has(path) || path.startsWith("/static/") || path.startsWith("/api/v1");
+  return (
+    OPEN_PATHS.has(path) ||
+    path.startsWith("/unlock/handoff/") ||
+    path.startsWith("/static/") ||
+    path.startsWith("/api/v1")
+  );
 }
 
 function isRead(method: string): boolean {

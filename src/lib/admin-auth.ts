@@ -4,6 +4,7 @@ import { hashToken } from "./tokens.js";
 
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+export const HANDOFF_TTL_MS = 3 * 60 * 1000;
 
 export type RelyingParty = {
   id: string;

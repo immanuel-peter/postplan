@@ -1,0 +1,21 @@
+<% layout("../layouts/auth") %>
+<% if (it.valid) { %>
+  <h1>Unlock this browser</h1>
+  <p class="lede gate-lede">This one-time link signs you into Postplan here. You can enroll a passkey for this device afterwards in Settings.</p>
+  <form method="post" action="/unlock/handoff/<%= it.token %>">
+    <button class="btn-primary btn-icon" type="submit" id="handoff-unlock">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+        <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+      </svg>
+      <span>Unlock this browser</span>
+    </button>
+  </form>
+  <div class="gate-foot">
+    <p class="note">Have a passkey here? <a href="/unlock">Unlock with passkey</a> instead.</p>
+  </div>
+<% } else { %>
+  <h1><%= it.error ? "Too many attempts" : "Link expired" %></h1>
+  <p class="alert-error"><%= it.error ?? "This sign-in link has expired or was already used. Generate a new one from Settings › Security on a signed-in device." %></p>
+  <a class="btn-primary" href="/unlock">Unlock with passkey</a>
+<% } %>
