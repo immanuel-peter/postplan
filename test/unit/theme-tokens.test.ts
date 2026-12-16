@@ -63,26 +63,28 @@ describe("theme token parity", () => {
     );
   });
 
-  it("keeps standalone error-page palette tokens in src/lib/errors.ts in sync with src/public/app.css", () => {
-    const errorsTs = readFileSync(join(repoRoot, "src", "lib", "errors.ts"), "utf8");
-    const errorLight = parseCustomProps(
-      extractBlock(errorsTs, /const LIGHT = `([^`]+)`;/, "LIGHT constant in src/lib/errors.ts"),
-    );
-    const errorDark = parseCustomProps(
-      extractBlock(errorsTs, /const DARK = `([^`]+)`;/, "DARK constant in src/lib/errors.ts"),
-    );
+  it("keeps standalone error-page and asset-viewer palette tokens in sync with src/public/app.css", () => {
+    for (const file of ["errors.ts", "asset-viewer.ts"] as const) {
+      const source = readFileSync(join(repoRoot, "src", "lib", file), "utf8");
+      const standaloneLight = parseCustomProps(
+        extractBlock(source, /const LIGHT = `([^`]+)`;/, `LIGHT constant in src/lib/${file}`),
+      );
+      const standaloneDark = parseCustomProps(
+        extractBlock(source, /const DARK = `([^`]+)`;/, `DARK constant in src/lib/${file}`),
+      );
 
-    for (const token of SHARED_ERROR_TOKENS) {
-      assert.equal(
-        errorLight.get(token),
-        lightProps.get(token),
-        `src/lib/errors.ts LIGHT ${token} must match src/public/app.css`,
-      );
-      assert.equal(
-        errorDark.get(token),
-        darkProps.get(token),
-        `src/lib/errors.ts DARK ${token} must match src/public/app.css`,
-      );
+      for (const token of SHARED_ERROR_TOKENS) {
+        assert.equal(
+          standaloneLight.get(token),
+          lightProps.get(token),
+          `src/lib/${file} LIGHT ${token} must match src/public/app.css`,
+        );
+        assert.equal(
+          standaloneDark.get(token),
+          darkProps.get(token),
+          `src/lib/${file} DARK ${token} must match src/public/app.css`,
+        );
+      }
     }
   });
 });

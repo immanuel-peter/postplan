@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppDeps } from "../app.js";
 import { relyingParty, serializeCookie } from "../lib/admin-auth.js";
+import { viewerMediaKind } from "../lib/asset-viewer.js";
 import { sendError } from "../lib/errors.js";
 import { dashboardHostConstraint, isDashboardHostKind } from "../lib/host.js";
 import { parseTheme, THEME_COOKIE_MAX_AGE, THEMES, themeCookieName, type Theme } from "../lib/theme.js";
@@ -682,6 +683,7 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
     const filename = assetDisplayName(asset.filename);
     const description = asset.description?.trim() || "";
     const previewUrl = deps.assetUrls.publicUrl(asset.id, asset.filename);
+    const openUrl = viewerMediaKind(asset.contentType) ? deps.assetUrls.viewUrl(asset.id) : previewUrl;
     const references = assetReferenceData(asset, previewUrl);
     const downloadUrl = new URL(previewUrl);
     downloadUrl.searchParams.set("download", "1");
@@ -709,6 +711,7 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
         descriptionValue: description,
         altSource: references.altSource,
         previewUrl,
+        openUrl,
         displayUrl: asset.previewKey ? deps.assetUrls.previewUrl(asset.id) : previewUrl,
         posterUrl: asset.previewKey ? deps.assetUrls.previewUrl(asset.id) : null,
         placeholderUrl: asset.thumbKey ? deps.assetUrls.thumbUrl(asset.id) : null,

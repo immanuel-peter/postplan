@@ -429,6 +429,54 @@ describe("assets", { skip: skipWithoutDb }, () => {
     }
   });
 
+  it("serves a media viewer at /view/:id for image, video, and audio, and redirects other files to raw", async () => {
+    const png = await sharp({ create: { width: 800, height: 600, channels: 3, background: "#2050c0" } }).png().toBuffer();
+    const image = (await upload("diagram.png", "image/png", png, "Architecture sketch")).json<AssetBody>();
+    const video = (await upload("clip.mp4", "video/mp4", "mp4 bytes", "Short walkthrough")).json<AssetBody>();
+    const audio = (await upload("voice.mp3", "audio/mpeg", "mp3 bytes", "Voice note")).json<AssetBody>();
+    const doc = (await upload("notes.pdf", "application/pdf", "%PDF-1.4")).json<AssetBody>();
+
+    const imgView = await t.app.inject({ method: "GET", url: `/view/${image.id}`, headers: assetsHost() });
+    assert.equal(imgView.statusCode, 200, imgView.body);
+    assert.match(imgView.headers["content-type"] ?? "", /^text\/html/);
+    assert.equal(imgView.headers["cache-control"], "public, max-age=60, must-revalidate");
+    assert.equal(imgView.headers["x-frame-options"], "DENY");
+    assert.equal(imgView.headers["x-content-type-options"], "nosniff");
+    assert.match(imgView.headers["content-security-policy"] ?? "", /script-src 'sha256-/);
+    assert.ok(imgView.body.includes(`src="/${image.id}.png"`));
+    assert.ok(imgView.body.includes(`href="/${image.id}.png"`));
+    assert.ok(imgView.body.includes(`href="/${image.id}.png?download=1"`));
+    assert.ok(imgView.body.includes("800×600"));
+    assert.ok(imgView.body.includes(`alt="Architecture sketch"`));
+
+    const notModified = await t.app.inject({
+      method: "GET",
+      url: `/view/${image.id}`,
+      headers: { ...assetsHost(), "if-none-match": String(imgView.headers.etag) },
+    });
+    assert.equal(notModified.statusCode, 304);
+    assert.equal(notModified.headers["cache-control"], "public, max-age=60, must-revalidate");
+
+    const vidView = await t.app.inject({ method: "GET", url: `/view/${video.id}`, headers: assetsHost() });
+    assert.equal(vidView.statusCode, 200, vidView.body);
+    assert.match(vidView.body, new RegExp(`<video class="viewer-video" src="/${video.id}\\.mp4"[^>]* controls playsinline`));
+    assert.ok(vidView.body.includes("Short walkthrough"));
+    assert.doesNotMatch(vidView.headers["content-security-policy"] ?? "", /script-src/);
+
+    const audView = await t.app.inject({ method: "GET", url: `/view/${audio.id}`, headers: assetsHost() });
+    assert.equal(audView.statusCode, 200, audView.body);
+    assert.match(audView.body, new RegExp(`<audio class="viewer-audio" src="/${audio.id}\\.mp3" controls`));
+    assert.ok(audView.body.includes("Voice note"));
+    assert.doesNotMatch(audView.headers["content-security-policy"] ?? "", /script-src/);
+
+    const pdfView = await t.app.inject({ method: "GET", url: `/view/${doc.id}`, headers: assetsHost() });
+    assert.equal(pdfView.statusCode, 302);
+    assert.equal(pdfView.headers.location, `/${doc.id}.pdf`);
+
+    const missing = await t.app.inject({ method: "GET", url: "/view/NOPE", headers: assetsHost() });
+    assert.equal(missing.statusCode, 404);
+  });
+
   it("404s unknown ids and other paths on the assets host", async () => {
     for (const url of ["/NOPE", "/NOPE.png", "/a/b/c"]) {
       const res = await t.app.inject({ method: "GET", url, headers: assetsHost() });
