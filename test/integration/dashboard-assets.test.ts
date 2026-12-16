@@ -187,7 +187,14 @@ describe("dashboard assets page", { skip: skipWithoutDb }, () => {
     assert.ok(
       html.includes(`<img id="asset-preview" src="https://assets.postplan.test/previews/${image.id}.webp" alt="wide" width="760" height="380" decoding="async" fetchpriority="high" />`),
     );
-    assert.ok(html.includes(`href="${image.url}" target="_blank"`), "Open still points at the original");
+    assert.ok(
+      html.includes(`href="https://assets.postplan.test/view/${image.id}" target="_blank" rel="noreferrer"`),
+      "Open points at the media viewer",
+    );
+    assert.ok(
+      html.includes(`id="asset-url" href="${image.url}" target="_blank"`),
+      "the displayed URL link still points at the original",
+    );
     assert.ok(html.includes(`<link rel="prefetch" href="https://assets.postplan.test/previews/${older.id}.webp" as="image" />`));
     assert.doesNotMatch(html, new RegExp(`rel="prefetch" href="[^"]*${newer.id}`), "a GIF has no preview to prefetch");
 
@@ -255,6 +262,15 @@ describe("dashboard assets page", { skip: skipWithoutDb }, () => {
       assert.ok(detail.includes(expectedType));
       if (tag) {
         assert.match(detail, new RegExp(`<${tag} src="[^"]+" controls`));
+        assert.ok(
+          detail.includes(`href="https://assets.postplan.test/view/${id}" target="_blank" rel="noreferrer"`),
+          `${filename} Open points at the viewer`,
+        );
+      } else {
+        assert.ok(
+          detail.includes(`<a class="btn btn-secondary" href="https://assets.postplan.test/${id}.csv" target="_blank" rel="noreferrer">`),
+          `${filename} Open points directly at the raw file`,
+        );
       }
     }
   });

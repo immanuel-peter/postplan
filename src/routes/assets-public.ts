@@ -3,12 +3,19 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { AppDeps } from "../app.js";
-import { ASSET_DOCUMENT_CSP, IMMUTABLE_CACHE_CONTROL, RENDITION_CACHE_CONTROL } from "../lib/csp.js";
+import { assetViewerCsp, renderAssetViewer, viewerMediaKind } from "../lib/asset-viewer.js";
+import {
+  ASSET_DOCUMENT_CSP,
+  CURRENT_CACHE_CONTROL,
+  IMMUTABLE_CACHE_CONTROL,
+  RENDITION_CACHE_CONTROL,
+} from "../lib/csp.js";
 import { sendError } from "../lib/errors.js";
+import { sha256Hex } from "../lib/hash.js";
 import { assetsHostConstraint } from "../lib/host.js";
 import { getObjectStream } from "../lib/s3.js";
 import type { AssetRecord } from "../services/assets.js";
-import { getAsset, parseAssetPath } from "../services/assets.js";
+import { extensionOf, getAsset, parseAssetPath } from "../services/assets.js";
 import { THUMB_CONTENT_TYPE } from "../lib/thumbnails.js";
 import { isServiceError } from "../services/types.js";
 import { matchesEtag } from "../lib/request.js";
@@ -165,6 +172,60 @@ export async function registerAssetPublicRoutes(app: FastifyInstance, deps: AppD
         .send(result.body);
     });
   }
+
+  app.get<{ Params: AssetParams }>("/view/:id", assetsOnly, async (request, reply) => {
+    if (request.hostKind.kind !== "assets") {
+      sendError(request, reply, 404);
+      return;
+    }
+    const id = parseAssetPath(request.params.id);
+    if (id === "") {
+      sendError(request, reply, 404);
+      return;
+    }
+    const record = await getAsset(deps.db, id);
+    if (isServiceError(record)) {
+      sendError(request, reply, 404);
+      return;
+    }
+
+    const ext = extensionOf(record.filename);
+    const rawPath = `/${record.id}${ext ? `.${ext}` : ""}`;
+    const mediaKind = viewerMediaKind(record.contentType);
+    if (mediaKind === null) {
+      return reply.header("Cache-Control", CURRENT_CACHE_CONTROL).redirect(rawPath);
+    }
+
+    const filename = record.filename?.trim() || "unnamed";
+    const html = renderAssetViewer({
+      kind: mediaKind,
+      filename,
+      description: record.description,
+      contentType: record.contentType,
+      byteSize: record.byteSize,
+      width: record.width,
+      height: record.height,
+      rawPath,
+      downloadPath: `${rawPath}?download=1`,
+      posterPath: record.previewKey ? `/previews/${record.id}.webp` : null,
+      publicUrl: deps.assetUrls.publicUrl(record.id, record.filename),
+      viewUrl: deps.assetUrls.viewUrl(record.id),
+    });
+    const etag = `"view-${sha256Hex(Buffer.from(html)).slice(0, 16)}"`;
+    if (matchesEtag(request.headers["if-none-match"], etag)) {
+      reply.header("ETag", etag).header("Cache-Control", CURRENT_CACHE_CONTROL).code(304).send();
+      return;
+    }
+    return reply
+      .code(200)
+      .header("ETag", etag)
+      .header("Cache-Control", CURRENT_CACHE_CONTROL)
+      .header("Content-Security-Policy", assetViewerCsp(mediaKind))
+      .header("X-Content-Type-Options", "nosniff")
+      .header("X-Frame-Options", "DENY")
+      .type("text/html; charset=utf-8")
+      .send(html);
+  });
 
   app.get<{ Params: AssetParams; Querystring: AssetQuery }>("/:id", assetsOnly, async (request, reply) => {
     if (request.hostKind.kind !== "assets") {

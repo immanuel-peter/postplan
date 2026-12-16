@@ -46,6 +46,7 @@ export type AssetUrls = {
   publicUrl: (id: string, filename?: string | null | undefined) => string;
   thumbUrl: (id: string) => string;
   previewUrl: (id: string) => string;
+  viewUrl: (id: string) => string;
 };
 
 const EXTENSION_CONTENT_TYPES: Record<string, string> = {
@@ -109,17 +110,20 @@ export function assetUrls(input: { baseDomain: string; port: number; nodeEnv: st
   const origin = assetOrigin(input);
   const thumbUrl = (id: string) => `${origin}/thumbs/${id}.webp`;
   const previewUrl = (id: string) => `${origin}/previews/${id}.webp`;
+  const viewUrl = (id: string) => `${origin}/view/${id}`;
   if (input.nodeEnv === "development" || input.baseDomain.endsWith(".localhost")) {
     return {
       publicUrl: (id, filename) => localAssetUrl(input.port, id, extensionOf(filename ?? null)),
       thumbUrl,
       previewUrl,
+      viewUrl,
     };
   }
   return {
     publicUrl: (id, filename) => publicAssetUrl(input.baseDomain, id, extensionOf(filename ?? null)),
     thumbUrl,
     previewUrl,
+    viewUrl,
   };
 }
 
