@@ -297,8 +297,8 @@ body.is-chrome-hidden .bar{opacity:0;transform:translateY(-8px);pointer-events:n
 .btn-primary{border-color:transparent;background:var(--btn);color:var(--btn-text)}
 .btn:hover{opacity:.88}
 .btn:focus-visible,.zoom-pill:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-.stage-image{position:fixed;inset:0;display:grid;place-items:center;padding:64px 24px;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
-.viewer-img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:4px;box-shadow:var(--media-shadow);transform-origin:center center;will-change:transform;cursor:zoom-in;-webkit-touch-callout:default}
+.stage-image{position:fixed;inset:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;padding:64px 24px;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+.viewer-img{display:block;min-width:0;min-height:0;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:4px;box-shadow:var(--media-shadow);transform-origin:center center;will-change:transform;cursor:zoom-in;-webkit-touch-callout:default}
 .viewer-img.is-animating{transition:transform .22s cubic-bezier(.2,.8,.2,1)}
 body.is-zoomed .stage-image,body.is-zoomed .viewer-img{cursor:grab}
 body.is-zoomed .stage-image.is-grabbing,body.is-zoomed .stage-image.is-grabbing .viewer-img{cursor:grabbing}
