@@ -31,6 +31,8 @@ describe("asset viewer", () => {
     });
 
     assert.match(html, /<body class="viewer is-image">/);
+    assert.match(html, /\.stage-image\{[^}]*grid-template:minmax\(0,1fr\)\/minmax\(0,1fr\)/);
+    assert.match(html, /\.viewer-img\{[^}]*min-width:0;min-height:0/);
     assert.match(html, /<span class="bar-name" title="chart &quot;Q4&quot; &lt;final&gt;\.png">chart &quot;Q4&quot; &lt;final&gt;\.png<\/span>/);
     assert.match(html, /<span class="bar-meta">1440×960 · 340 KB<\/span>/);
     assert.match(html, /<a class="btn" href="\/01TEST\.png">[\s\S]*?<span>Raw<\/span><\/a>/);
