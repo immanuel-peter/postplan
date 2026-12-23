@@ -67,6 +67,10 @@ With `TEST_DATABASE_URL` set, each integration test file creates, migrates, and 
 
 ## Deployment
 
+See the [deployment guides](docs/deploy/README.md) for AWS, Docker Compose, Render, and Kubernetes.
+
+### Hostess
+
 Services in the stack:
 - `app`: Node.js and Fastify application server.
 - `database`: Managed PostgreSQL database.
