@@ -1409,8 +1409,14 @@ code {
   margin: 0;
 }
 
+.nav-repo {
+  display: inline-flex;
+  align-self: center;
+  margin-left: auto;
+}
+
 .nav-lock-form {
-  margin: 0 0 0 auto;
+  margin: 0;
 }
 
 .nav-lock {
@@ -1433,6 +1439,14 @@ code {
 @media (max-width: 480px) {
   .nav {
     gap: 1rem;
+  }
+
+  .nav-lock-form {
+    align-self: center;
+  }
+
+  .nav-lock {
+    display: flex;
   }
 
   .nav-lock span {
