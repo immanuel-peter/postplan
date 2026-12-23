@@ -26,7 +26,9 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/immanuel-peter/postplan
-          tags: type=sha
+          tags: |
+            type=sha
+            type=raw,value=latest
 
       - uses: docker/build-push-action@v7
         with:
