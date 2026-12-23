@@ -40,7 +40,7 @@ curl -sS -X POST "$POSTPLAN_URL/api/v1/assets" \
 
 Done when the response is 201 and includes `url` (`https://assets.<domain>/<id>.<ext>`). Record `id`, `url`, `contentType`, `byteSize`, `sha256`, `description`.
 
-Can also PATCH later:
+Can also PATCH `description` or `filename` later. A new `filename` must keep its extension; the `url` never changes:
 
 ```bash
 curl -sS -X PATCH "$POSTPLAN_URL/api/v1/assets/$ASSET_ID" \

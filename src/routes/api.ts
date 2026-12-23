@@ -1091,6 +1091,10 @@ export async function registerApiRoutes(app: FastifyInstance, deps: AppDeps): Pr
             type: "object",
             additionalProperties: false,
             properties: {
+              filename: {
+                type: "string",
+                description: "New filename. Must keep the current extension, so the public URL never changes.",
+              },
               description: { type: ["string", "null"] },
             },
           },
@@ -1119,7 +1123,8 @@ export async function registerApiRoutes(app: FastifyInstance, deps: AppDeps): Pr
         const patched = await patchAsset({
           db: deps.db,
           id: request.params.id,
-          ...(description === undefined ? {} : { description }),
+          filename: typeof body.filename === "string" ? body.filename : undefined,
+          description,
         });
         if (isServiceError(patched)) {
           return sendServiceError(reply, patched);

@@ -13,6 +13,7 @@ import type { ServiceError } from "./types.js";
 
 export const MAX_ASSET_BYTES = 100 * 1024 * 1024;
 export const MAX_ASSET_DESCRIPTION = 2000;
+export const MAX_ASSET_FILENAME = 255;
 
 export type AssetRecord = {
   id: string;
@@ -104,6 +105,18 @@ export function extensionOf(filename: string | null): string | undefined {
   }
   const ext = filename.slice(dot + 1).toLowerCase();
   return /^[a-z0-9]{1,8}$/.test(ext) ? ext : undefined;
+}
+
+/** The public URL's extension as the filename spells it (".PNG"), or "" when the URL has none. Renames keep it. */
+export function lockedExtension(filename: string | null): string {
+  const ext = extensionOf(filename);
+  return filename === null || ext === undefined ? "" : filename.slice(-(ext.length + 1));
+}
+
+/** The filename for a new stem, whether or not the user typed the extension again. */
+export function filenameFromStem(current: string | null, stem: string): string {
+  const locked = lockedExtension(current);
+  return stem.toLowerCase().endsWith(locked.toLowerCase()) ? stem : `${stem}${locked}`;
 }
 
 export function assetUrls(input: { baseDomain: string; port: number; nodeEnv: string }): AssetUrls {
@@ -232,6 +245,25 @@ export function normalizeAssetDescription(
     };
   }
   return trimmed;
+}
+
+function normalizeAssetRename(current: string | null, value: string): string | ServiceError {
+  const invalid = (detail: string): ServiceError => ({ kind: "validation", title: "Invalid asset", detail });
+  const filename = value.trim();
+  const locked = lockedExtension(current);
+  if (filename === "" || filename.toLowerCase() === locked.toLowerCase()) {
+    return invalid("filename can't be empty");
+  }
+  if (/[/\\\p{Cc}]/u.test(filename)) {
+    return invalid("filename can't contain slashes or control characters");
+  }
+  if (filename.length > MAX_ASSET_FILENAME) {
+    return invalid(`filename exceeds ${MAX_ASSET_FILENAME} characters`);
+  }
+  if (extensionOf(filename) !== extensionOf(current)) {
+    return invalid(locked === "" ? "filename can't gain an extension" : `filename must keep its ${locked} extension`);
+  }
+  return filename;
 }
 
 export async function createAsset(input: {
@@ -463,17 +495,23 @@ export async function getAssetNeighbors(db: Database, asset: AssetRecord): Promi
 export async function patchAsset(input: {
   db: Database;
   id: string;
-  description?: string | null;
+  filename?: string | undefined;
+  description?: string | null | undefined;
 }): Promise<AssetRecord | ServiceError> {
   const existing = await getAsset(input.db, input.id);
   if ("kind" in existing) {
     return existing;
   }
+  const filename = input.filename === undefined ? undefined : normalizeAssetRename(existing.filename, input.filename);
+  if (typeof filename === "object") {
+    return filename;
+  }
+  if (filename === undefined && input.description === undefined) {
+    return existing;
+  }
   const [updated] = await input.db
     .update(assets)
-    .set({
-      description: input.description === undefined ? existing.description : input.description,
-    })
+    .set({ filename, description: input.description })
     .where(eq(assets.id, input.id))
     .returning();
   if (!updated) {
