@@ -292,7 +292,7 @@ describe("dashboard assets page", { skip: skipWithoutDb }, () => {
     // Description: inline field (no textarea) that posts back to the asset.
     assert.doesNotMatch(detail, /<textarea/);
     assert.match(detail, /<form class="desc-form" id="desc-form" method="post" action="\/assets\/[^"]+">/);
-    assert.match(detail, /<span class="desc-text" id="desc-text">Layer &quot;4&quot; weights<\/span>/);
+    assert.match(detail, /<span class="desc-text" id="desc-text" data-text>Layer &quot;4&quot; weights<\/span>/);
     assert.match(detail, /<input id="description" name="description" type="text" maxlength="2000" value="Layer &quot;4&quot; weights"/);
 
     // "Reference" replaces "Embed", without the Direct link row.
@@ -315,7 +315,7 @@ describe("dashboard assets page", { skip: skipWithoutDb }, () => {
     assert.match(detail, /<form method="post" action="\/assets\/[^"]+\/delete" id="delete-form">/);
     assert.match(detail, /<button class="btn btn-danger-soft" type="submit">/);
     assert.match(detail, /<dialog class="confirm" id="delete-dialog" aria-labelledby="delete-title">/);
-    assert.match(detail, /<h2 id="delete-title">Delete “heatmap\.png”\?<\/h2>/);
+    assert.match(detail, /<h2 id="delete-title">Delete “<span data-filename>heatmap\.png<\/span>”\?<\/h2>/);
     assert.doesNotMatch(detail, /link-button/);
   });
 
@@ -392,7 +392,7 @@ describe("dashboard assets page", { skip: skipWithoutDb }, () => {
     });
     assert.equal(saved.statusCode, 302);
     assert.equal(saved.headers.location, `/assets/${asset.id}`);
-    assert.match(await page(`/assets/${asset.id}`), /<span class="desc-text" id="desc-text">Reading list<\/span>/);
+    assert.match(await page(`/assets/${asset.id}`), /<span class="desc-text" id="desc-text" data-text>Reading list<\/span>/);
 
     const cleared = await t.app.inject({
       method: "POST",
@@ -403,7 +403,7 @@ describe("dashboard assets page", { skip: skipWithoutDb }, () => {
     assert.equal(cleared.statusCode, 302);
     assert.match(
       await page(`/assets/${asset.id}`),
-      /<span class="desc-text is-empty" id="desc-text">Add a description<\/span>/,
+      /<span class="desc-text is-empty" id="desc-text" data-text>Add a description<\/span>/,
     );
 
     assert.doesNotMatch(await page(), /Asset deleted\./);
@@ -426,6 +426,45 @@ describe("dashboard assets page", { skip: skipWithoutDb }, () => {
     assert.doesNotMatch(list.body, /notes\.pdf/);
     assert.equal(list.cookies.find((item) => item.name === toast.name)?.maxAge, 0);
     assert.doesNotMatch(await page("/assets?deleted=1"), /class="toast"/);
+  });
+
+  it("renames from the page with the extension locked", async () => {
+    const asset = await apiUpload("draft-chart.png", "image/png", "pixels");
+    async function save(fields: Record<string, string>, accept = "application/json", id = asset.id) {
+      return t.app.inject({
+        method: "POST",
+        url: `/assets/${id}`,
+        headers: { ...apiHost(), cookie: session.cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded", accept },
+        payload: new URLSearchParams({ _csrf: session.csrf, ...fields }).toString(),
+      });
+    }
+
+    const before = await page(`/assets/${asset.id}`);
+    assert.match(before, /<input id="stem" name="stem" type="text" required maxlength="251" value="draft-chart"/);
+    assert.match(before, /<span class="stem-ext" id="stem-ext">\.png<\/span>/);
+
+    const saved = await save({ stem: " q3 <revenue> " });
+    assert.equal(saved.statusCode, 200, saved.body);
+    const data = saved.json<{ filename: string; stem: string; altSource: string; snippets: Snippets }>();
+    assert.deepEqual([data.filename, data.stem, data.altSource], ["q3 <revenue>.png", "q3 <revenue>", "q3 <revenue>"]);
+    assert.equal(data.snippets.html, `<img src="${asset.url}" alt="q3 &lt;revenue&gt;">`);
+
+    assert.equal((await save({ stem: "q3-revenue.png" })).json<{ filename: string }>().filename, "q3-revenue.png", "a typed extension is not doubled");
+    assert.equal((await save({ description: "Revenue" })).json<{ filename: string }>().filename, "q3-revenue.png");
+    const form = await save({ stem: "q4-revenue" }, "text/html");
+    assert.equal(form.headers.location, `/assets/${asset.id}`);
+    const stored = await getAsset(t.db, asset.id);
+    assert.ok(!("kind" in stored));
+    assert.deepEqual([stored.filename, stored.description], ["q4-revenue.png", "Revenue"], "each field saves on its own");
+
+    for (const stem of ["", ".png", "a/b"]) {
+      assert.equal((await save({ stem })).statusCode, 400, stem);
+    }
+    assert.equal((await save({ stem: "x" }, "application/json", "NOPE")).statusCode, 404);
+
+    const bare = await apiUpload("LICENSE", "text/plain", "MIT");
+    assert.doesNotMatch(await page(`/assets/${bare.id}`), /class="stem-ext"/);
+    assert.equal((await save({ stem: "LICENSE.html" }, "application/json", bare.id)).statusCode, 400);
   });
 
   it("only confirms the last successful upload in a batch", async () => {

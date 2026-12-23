@@ -22,11 +22,14 @@ import {
   contentTypeForUpload,
   createAsset,
   deleteAsset,
+  filenameFromStem,
   formatBytes,
   getAsset,
   getAssetNeighbors,
   listAssets,
+  lockedExtension,
   MAX_ASSET_BYTES,
+  MAX_ASSET_FILENAME,
   normalizeAssetDescription,
   patchAsset,
   type AssetRecord,
@@ -295,7 +298,14 @@ function escapeHtml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-// Both the initial page and inline description saves use these references.
+/** What the detail page shows as the name, and the part of it that can be edited. */
+function assetNameData(filename: string | null) {
+  const extension = lockedExtension(filename);
+  const name = filename?.trim() ?? "";
+  return { filename: assetDisplayName(filename), stem: name.slice(0, name.length - extension.length), extension };
+}
+
+// Both the initial page and inline saves use these references.
 function assetReferenceData(asset: AssetRecord, url: string) {
   const filename = assetDisplayName(asset.filename);
   const dot = filename.lastIndexOf(".");
@@ -680,7 +690,7 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
     if (isServiceError(asset)) {
       return sendError(request, reply, 404);
     }
-    const filename = assetDisplayName(asset.filename);
+    const name = assetNameData(asset.filename);
     const description = asset.description?.trim() || "";
     const previewUrl = deps.assetUrls.publicUrl(asset.id, asset.filename);
     const openUrl = viewerMediaKind(asset.contentType) ? deps.assetUrls.viewUrl(asset.id) : previewUrl;
@@ -694,7 +704,7 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
       neighbor?.previewKey ? [deps.assetUrls.previewUrl(neighbor.id)] : [],
     );
     return reply.view("assets/detail", {
-      title: filename,
+      title: name.filename,
       active: "assets",
       csrf: request.adminCsrf,
       pager: {
@@ -706,7 +716,8 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
       prefetch,
       asset: {
         id: asset.id,
-        filename,
+        ...name,
+        stemMaxLength: MAX_ASSET_FILENAME - name.extension.length,
         description,
         descriptionValue: description,
         altSource: references.altSource,
@@ -732,21 +743,34 @@ export async function registerDashboardRoutes(app: FastifyInstance, deps: AppDep
     if (!isDashboardHost(request)) {
       return;
     }
-    const description = normalizeAssetDescription(readField(request.body, "description"));
+    // Each inline editor posts only its own field; a field left out of the body stays as it is.
+    const body = isRecord(request.body) ? request.body : {};
+    const description = "description" in body ? normalizeAssetDescription(readField(body, "description")) : undefined;
     if (isServiceError(description)) {
       return reply.code(400).type("text/plain").send(description.detail);
     }
+    const asset = await getAsset(deps.db, request.params.id);
+    if (isServiceError(asset)) {
+      return sendError(request, reply, 404);
+    }
     const updated = await patchAsset({
       db: deps.db,
-      id: request.params.id,
-      description: description ?? null,
+      id: asset.id,
+      filename: "stem" in body ? filenameFromStem(asset.filename, readField(body, "stem") ?? "") : undefined,
+      description,
     });
     if (isServiceError(updated)) {
-      return sendError(request, reply, 404);
+      return updated.kind === "validation"
+        ? reply.code(400).type("text/plain").send(updated.detail)
+        : sendError(request, reply, 404);
     }
     if (request.headers.accept === "application/json") {
       const url = deps.assetUrls.publicUrl(updated.id, updated.filename);
-      return reply.send({ description: updated.description ?? "", ...assetReferenceData(updated, url) });
+      return reply.send({
+        ...assetNameData(updated.filename),
+        description: updated.description ?? "",
+        ...assetReferenceData(updated, url),
+      });
     }
     return reply.redirect(`/assets/${updated.id}`);
   });

@@ -1775,7 +1775,7 @@ a.btn-primary:hover {
   display: none;
 }
 
-/* Draft detail: the title edits in place like the description, at heading size. */
+/* Draft titles and asset filenames edit in place like the description, at heading size. */
 
 .title-form {
   flex: 1 1 20rem;
@@ -1799,6 +1799,52 @@ a.btn-primary:hover {
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.2;
+}
+
+/* Asset filename: the extension sits beside the input, inside the same border, because it can't change. */
+
+.stem-field {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: -0.5rem;
+  overflow: hidden;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.stem-field:focus-within {
+  border-color: var(--link);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.stem-field:has([aria-invalid="true"]) {
+  border-color: var(--danger-text);
+}
+
+.title-form .stem-field input {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.stem-field input::placeholder {
+  font-weight: 400;
+}
+
+.stem-ext {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 0 0.75rem;
+  border-left: 1px solid var(--input-border);
+  background: var(--hover-bg);
+  color: var(--muted);
+  font-size: 1.5rem;
+  font-weight: 500;
 }
 
 .url-row {

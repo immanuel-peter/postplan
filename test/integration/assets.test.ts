@@ -257,6 +257,51 @@ describe("assets", { skip: skipWithoutDb }, () => {
     assert.equal(cleared.json<AssetBody>().description, null);
   });
 
+  async function patch(id: string, payload: Record<string, unknown>) {
+    return t.app.inject({ method: "PATCH", url: `/api/v1/assets/${id}`, headers: { ...apiHost(), ...auth }, payload });
+  }
+
+  it("renames an asset without changing its URL, bytes, or description", async () => {
+    const asset = (await upload("chart-final-v2.PNG", "image/png", "pixel bytes", "Q3 chart")).json<AssetBody>();
+    const renamed = await patch(asset.id, { filename: "  q3-revenue.PNG " });
+    assert.equal(renamed.statusCode, 200, renamed.body);
+    assert.deepEqual(renamed.json<AssetBody>(), { ...asset, filename: "q3-revenue.PNG" });
+
+    const served = await t.app.inject({ method: "GET", url: `${new URL(asset.url).pathname}?download=1`, headers: assetsHost() });
+    assert.equal(served.body, "pixel bytes");
+    assert.equal(served.headers["content-disposition"], 'attachment; filename="q3-revenue.PNG"');
+
+    const both = await patch(asset.id, { filename: "q3.png", description: null });
+    assert.deepEqual(both.json<AssetBody>(), { ...asset, filename: "q3.png", description: null });
+  });
+
+  it("rejects a rename that is empty, unsafe, too long, or changes the extension", async () => {
+    const png = (await upload("chart.png", "image/png", "pixels")).json<AssetBody>();
+    const bare = (await upload("LICENSE", "text/plain", "MIT")).json<AssetBody>();
+    for (const [asset, filename, detail] of [
+      [png, "", /can't be empty/],
+      [png, null, /can't be empty/],
+      [png, " .png", /can't be empty/],
+      [png, "chart", /must keep its \.png extension/],
+      [png, "chart.html", /must keep its \.png extension/],
+      [png, "a/b.png", /slashes or control characters/],
+      [png, "a\\b.png", /slashes or control characters/],
+      [png, "a\u0000b.png", /slashes or control characters/],
+      [png, `${"a".repeat(252)}.png`, /exceeds 255 characters/],
+      [bare, "LICENSE.html", /can't gain an extension/],
+    ] as const) {
+      const res = await patch(asset.id, { filename, description: "not saved" });
+      assert.equal(res.statusCode, 400, `${filename}: ${res.body}`);
+      assert.match(res.json<{ detail: string }>().detail, detail);
+      const stored = await getAsset(t.db, asset.id);
+      assert.ok(!("kind" in stored));
+      assert.deepEqual([stored.filename, stored.description], [asset.filename, null]);
+    }
+    assert.equal((await patch(png.id, { filename: `${"a".repeat(251)}.png` })).statusCode, 200);
+    assert.equal((await patch(bare.id, { filename: "COPYING" })).json<AssetBody>().filename, "COPYING");
+    assert.equal((await patch("NOPE", { filename: "x.png" })).statusCode, 404);
+  });
+
   it("encodes non-ASCII filenames in Content-Disposition", async () => {
     const asset = (await upload("résumé.pdf", "application/pdf", Buffer.from("%PDF-1.4"))).json<AssetBody>();
     const served = await t.app.inject({ method: "GET", url: `/${asset.id}.pdf`, headers: assetsHost() });
